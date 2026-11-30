@@ -1,0 +1,563 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../data/database.dart';
+import '../services/lyrics_service.dart';
+import '../state/providers.dart';
+import 'cover_widgets.dart';
+
+class LyricsView extends ConsumerStatefulWidget {
+  final bool isMobile;
+  final VoidCallback onClose;
+
+  const LyricsView({
+    super.key,
+    required this.isMobile,
+    required this.onClose,
+  });
+
+  @override
+  ConsumerState<LyricsView> createState() => _LyricsViewState();
+}
+
+class _LyricsViewState extends ConsumerState<LyricsView> {
+  final ScrollController _scrollController = ScrollController();
+
+  String? _loadedSongId;
+  int _loadToken = 0;
+  bool _isLoading = false;
+  LyricsData? _lyricsData;
+  List<GlobalKey> _lineKeys = const [];
+
+  int _lastActiveIndex = -1;
+  bool _userScrolledAway = false;
+  Timer? _resumeAutoScrollTimer;
+
+  @override
+  void dispose() {
+    _resumeAutoScrollTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadLyricsFor(Song song, {bool forceRefresh = false}) async {
+    final token = ++_loadToken;
+    _loadedSongId = song.id;
+    _lastActiveIndex = -1;
+    _userScrolledAway = false;
+    _resumeAutoScrollTimer?.cancel();
+
+    setState(() {
+      _isLoading = true;
+      if (forceRefresh) {
+        _lyricsData = null;
+        _lineKeys = const [];
+      }
+    });
+
+    try {
+      final data = await ref
+          .read(lyricsServiceProvider)
+          .getLyrics(song, forceRefresh: forceRefresh);
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _lyricsData = data;
+        _lineKeys = List.generate(data?.syncedLines.length ?? 0, (_) => GlobalKey());
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _lyricsData = null;
+        _lineKeys = const [];
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _adjustOffset(int deltaMs) async {
+    final current = _lyricsData;
+    if (current == null) return;
+    final nextOffset = (current.offsetMs + deltaMs).clamp(-15000, 15000);
+    setState(() {
+      _lyricsData = current.copyWith(offsetMs: nextOffset);
+    });
+    await ref.read(lyricsServiceProvider).saveOffset(current.songId, nextOffset);
+  }
+
+  int _findActiveIndex(List<LyricLine> lines, Duration effectivePosition) {
+    if (lines.isEmpty) return -1;
+    int low = 0;
+    int high = lines.length - 1;
+    int result = -1;
+
+    while (low <= high) {
+      final mid = (low + high) >> 1;
+      if (lines[mid].timestamp <= effectivePosition) {
+        result = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return result;
+  }
+
+  void _scrollToLine(int index, {bool force = false}) {
+    if (index < 0 || index >= _lineKeys.length) return;
+    if (_userScrolledAway && !force) return;
+
+    final ctx = _lineKeys[index].currentContext;
+    if (ctx == null) return;
+
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.36,
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onUserScroll() {
+    if (!_userScrolledAway) {
+      setState(() => _userScrolledAway = true);
+    }
+    _resumeAutoScrollTimer?.cancel();
+    _resumeAutoScrollTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      setState(() => _userScrolledAway = false);
+      if (_lastActiveIndex >= 0) {
+        _scrollToLine(_lastActiveIndex, force: true);
+      }
+    });
+  }
+
+  String _formatOffset(int offsetMs) {
+    final sec = offsetMs / 1000.0;
+    final prefix = sec > 0 ? '+' : '';
+    return '$prefix${sec.toStringAsFixed(1)}s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(playerStateStreamProvider);
+    final audioService = ref.watch(audioPlayerProvider);
+    final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
+
+    Song? currentSong = audioService.currentSong;
+    if (currentSong != null) {
+      for (final s in allSongs) {
+        if (s.id == currentSong!.id) {
+          currentSong = s;
+          break;
+        }
+      }
+    }
+
+    if (currentSong != null && _loadedSongId != currentSong.id) {
+      final songToLoad = currentSong;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _loadedSongId != songToLoad.id) {
+          _loadLyricsFor(songToLoad);
+        }
+      });
+    } else if (currentSong == null && _loadedSongId != null) {
+      _loadedSongId = null;
+      _lyricsData = null;
+      _lineKeys = const [];
+    }
+
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFF1A3A2A),
+            Color(0xFF121E18),
+            Color(0xFF121212),
+          ],
+          stops: [0.0, 0.35, 1.0],
+        ),
+      ),
+      child: currentSong == null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.lyrics_outlined, size: 56, color: Colors.white38),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Reproduce una canción para ver su letra',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton(
+                      onPressed: widget.onClose,
+                      child: const Text('Volver'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Column(
+              children: [
+                // Cabecera con portada, título y controles de sincronización
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    widget.isMobile ? 12 : 24,
+                    widget.isMobile ? 10 : 18,
+                    widget.isMobile ? 12 : 24,
+                    10,
+                  ),
+                  child: Row(
+                    children: [
+                      SongCoverWidget(
+                        song: currentSong,
+                        size: widget.isMobile ? 44 : 52,
+                        borderRadius: 6,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              currentSong.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: widget.isMobile ? 15 : 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              currentSong.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_lyricsData != null && _lyricsData!.hasSynced)
+                        Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: Colors.white12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Retrasar letra (-0.5s)',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                icon: const Icon(Icons.remove, size: 15, color: Colors.white70),
+                                onPressed: () => _adjustOffset(-500),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 4),
+                                child: Text(
+                                  _formatOffset(_lyricsData!.offsetMs),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: _lyricsData!.offsetMs == 0
+                                        ? Colors.white70
+                                        : const Color(0xFF1DB954),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Adelantar letra (+0.5s)',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                icon: const Icon(Icons.add, size: 15, color: Colors.white70),
+                                onPressed: () => _adjustOffset(500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: 'Buscar letra de nuevo',
+                        icon: const Icon(Icons.refresh, color: Colors.white70, size: 20),
+                        onPressed: _isLoading
+                            ? null
+                            : () => _loadLyricsFor(currentSong!, forceRefresh: true),
+                      ),
+                      if (!widget.isMobile)
+                        IconButton(
+                          tooltip: 'Cerrar letra',
+                          icon: const Icon(Icons.close, color: Colors.white70, size: 22),
+                          onPressed: widget.onClose,
+                        ),
+                    ],
+                  ),
+                ),
+
+                const Divider(height: 1, color: Colors.white12),
+
+                // Cuerpo principal de la letra
+                Expanded(
+                  child: _buildBody(currentSong),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildBody(Song currentSong) {
+    if (_isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: Color(0xFF1DB954)),
+            SizedBox(height: 14),
+            Text(
+              'Buscando letra sincronizada...',
+              style: TextStyle(color: Colors.white70, fontSize: 14),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final data = _lyricsData;
+    if (data == null || data.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.music_off_outlined, size: 52, color: Colors.white38),
+              const SizedBox(height: 12),
+              const Text(
+                'No hemos encontrado la letra de esta canción',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Puedes intentarlo de nuevo o añadir un archivo .lrc junto a tu canción.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1DB954),
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: () => _loadLyricsFor(currentSong, forceRefresh: true),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Reintentar búsqueda'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (data.isInstrumental && !data.hasSynced && !data.hasPlain) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.piano, size: 56, color: Color(0xFF1DB954)),
+            SizedBox(height: 12),
+            Text(
+              'Esta canción es instrumental',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Disfruta de la música.',
+              style: TextStyle(color: Colors.white60, fontSize: 13),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Modo 1: Letra sincronizada estilo Spotify
+    if (data.hasSynced) {
+      final audioService = ref.watch(audioPlayerProvider);
+      final lines = data.syncedLines;
+
+      return StreamBuilder<Duration>(
+        stream: audioService.player.positionStream,
+        builder: (context, snapshot) {
+          final rawPos = snapshot.data ?? audioService.currentPosition;
+          final effectivePos = rawPos + Duration(milliseconds: data.offsetMs);
+          final activeIndex = _findActiveIndex(lines, effectivePos);
+
+          if (activeIndex != _lastActiveIndex) {
+            _lastActiveIndex = activeIndex;
+            if (activeIndex >= 0 && !_userScrolledAway) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _scrollToLine(activeIndex);
+              });
+            }
+          }
+
+          return Stack(
+            children: [
+              NotificationListener<UserScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.direction != ScrollDirection.idle) {
+                    _onUserScroll();
+                  }
+                  return false;
+                },
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  padding: EdgeInsets.fromLTRB(
+                    widget.isMobile ? 20 : 48,
+                    36,
+                    widget.isMobile ? 20 : 48,
+                    160,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: List.generate(lines.length, (index) {
+                      final line = lines[index];
+                      final isActive = index == activeIndex;
+                      final isPast = activeIndex >= 0 && index < activeIndex;
+
+                      final Color textColor = isActive
+                          ? Colors.white
+                          : (isPast
+                              ? Colors.white.withValues(alpha: 0.42)
+                              : Colors.white.withValues(alpha: 0.68));
+
+                      return Container(
+                        key: index < _lineKeys.length ? _lineKeys[index] : null,
+                        width: double.infinity,
+                        margin: const EdgeInsets.symmetric(vertical: 8),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            final targetMs =
+                                (line.timestamp.inMilliseconds - data.offsetMs).clamp(0, 86400000);
+                            setState(() => _userScrolledAway = false);
+                            audioService.seek(Duration(milliseconds: targetMs));
+                            _scrollToLine(index, force: true);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            child: AnimatedDefaultTextStyle(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOut,
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: widget.isMobile
+                                    ? (isActive ? 22 : 19)
+                                    : (isActive ? 28 : 23),
+                                fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                                height: 1.35,
+                              ),
+                              child: Text(line.text),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ),
+
+              // Botón flotante para volver al verso activo si el usuario hizo scroll manual
+              if (_userScrolledAway && activeIndex >= 0)
+                Positioned(
+                  right: 20,
+                  bottom: 20,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1DB954),
+                      foregroundColor: Colors.black,
+                      elevation: 6,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                    onPressed: () {
+                      _resumeAutoScrollTimer?.cancel();
+                      setState(() => _userScrolledAway = false);
+                      _scrollToLine(activeIndex, force: true);
+                    },
+                    icon: const Icon(Icons.my_location, size: 16),
+                    label: const Text(
+                      'Sincronizar',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+    }
+
+    // Modo 2: Letra simple sin sincronización
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      padding: EdgeInsets.fromLTRB(
+        widget.isMobile ? 20 : 48,
+        24,
+        widget.isMobile ? 20 : 48,
+        64,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(bottom: 18),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Text(
+              'Letra sin sincronización automática',
+              style: TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ),
+          SelectableText(
+            data.plainLyrics!,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.9),
+              fontSize: widget.isMobile ? 18 : 21,
+              fontWeight: FontWeight.w500,
+              height: 1.6,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
