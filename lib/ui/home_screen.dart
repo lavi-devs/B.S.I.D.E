@@ -4258,18 +4258,23 @@ class _FastMusicScrollbarState extends State<_FastMusicScrollbar> {
             pixels = pos.pixels;
           }
 
-          final bool canScroll =
-              hasPosition && maxExtent > 0.0 && viewport > 0.0 && widget.itemCount > 0;
+          final usableHeight =
+            (trackHeight - _trackVerticalPadding * 2).clamp(0.0, double.infinity);
+          final bool canScroll = hasPosition &&
+              maxExtent > 0.0 &&
+              viewport > 0.0 &&
+              widget.itemCount > 0 &&
+              usableHeight >= 36.0;
 
           if (!canScroll) {
             return childWithoutDefaultScrollbar;
           }
 
-          final usableHeight =
-              (trackHeight - _trackVerticalPadding * 2).clamp(1.0, double.infinity);
           final totalContent = maxExtent + viewport;
-          final thumbHeight = ((viewport / totalContent) * usableHeight)
-              .clamp(44.0, usableHeight * 0.55);
+          final maxThumb = (usableHeight * 0.55).clamp(16.0, usableHeight);
+          final minThumb = 44.0.clamp(16.0, maxThumb);
+          final thumbHeight =
+            ((viewport / totalContent) * usableHeight).clamp(minThumb, maxThumb);
           final availableTrack = (usableHeight - thumbHeight).clamp(1.0, double.infinity);
           final scrollFraction = (pixels / maxExtent).clamp(0.0, 1.0);
           final thumbTop = _trackVerticalPadding + scrollFraction * availableTrack;

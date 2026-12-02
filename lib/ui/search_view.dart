@@ -10,6 +10,15 @@ import 'cover_widgets.dart';
 
 enum SearchSourceFilter { all, local, online }
 enum SearchCategoryFilter { all, songs, artists, albums, playlists }
+enum SongVersionFilter {
+  all,
+  original,
+  remix,
+  extended,
+  live,
+  speedSlow8d,
+  instrumental,
+}
 enum OnlineCollectionType { album, artist, playlist }
 
 class OnlineCollectionTarget {
@@ -89,15 +98,40 @@ class SearchView extends ConsumerStatefulWidget {
 }
 
 class _SearchViewState extends ConsumerState<SearchView> {
+  static final RegExp _speedSlow8dRegex = RegExp(
+    r'\b(sped\s*up|speed\s*up|nightcore|slowed|reverb|8d|8d\s*audio|bass\s*boost(ed)?|anti[\s-]*nightcore)\b',
+  );
+  static final RegExp _instrumentalRegex = RegExp(
+    r'\b(instrumental|karaoke|acapella|a\s*cappella|backing\s*track|off\s*vocal|minus\s*one|sin\s*voz|pista\s*instrumental)\b',
+  );
+  static final RegExp _extendedRegex = RegExp(
+    r'\b(extended|extended\s*mix|extended\s*version|full\s*length|long\s*version|club\s*version|version\s*extendida|maxi\s*single)\b|12["”\x27]?\s*mix\b',
+  );
+  static final RegExp _remixRegex = RegExp(
+    r'\b(remix|rmx|club\s*mix|dance\s*mix|dub\s*mix|radio\s*edit|rework|mashup|bootleg|flip|vip\s*mix)\b|[\(\[\-–—]\s*mix\b',
+  );
+  static final RegExp _liveStrongRegex = RegExp(
+    r'\b(en\s*vivo|en\s*directo|unplugged|acoustic|acustico|live\s+at|live\s+from|live\s+in|live\s+on|live\s+session|live\s+version|live\s+recording|tiny\s*desk)\b',
+  );
+  static final RegExp _liveTagRegex = RegExp(
+    r'(?:[\(\[]\s*(?:live|directo|concert|concierto)\b|\s+[-–—/]\s*(?:live|directo|concert|concierto)\b)',
+  );
+
   SearchSourceFilter _sourceFilter = SearchSourceFilter.all;
   SearchCategoryFilter _categoryFilter = SearchCategoryFilter.all;
+  SongVersionFilter _versionFilter = SongVersionFilter.all;
 
   Timer? _debounceTimer;
   int _searchToken = 0;
+  int _variantToken = 0;
   bool _isLoadingOnline = false;
+  bool _isLoadingVariant = false;
   String? _onlineError;
   String _lastFetchedQuery = '';
   OnlineSearchResults _onlineResults = const OnlineSearchResults();
+
+  String _lastVariantKey = '';
+  List<OnlineTrack> _variantOnlineTracks = const [];
 
   @override
   void initState() {
@@ -111,6 +145,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
   void didUpdateWidget(covariant SearchView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.query != widget.query) {
+      _lastVariantKey = '';
+      _variantOnlineTracks = const [];
       _scheduleOnlineSearch(widget.query);
     }
   }
@@ -121,26 +157,111 @@ class _SearchViewState extends ConsumerState<SearchView> {
     super.dispose();
   }
 
+  String _normalizeText(String input) {
+    var text = input.toLowerCase().trim();
+    const withDia = 'áàäâãéèëêíìïîóòöôõúùüûñç';
+    const withoutDia = 'aaaaaeeeeiiiiooooouuuunc';
+    for (int i = 0; i < withDia.length; i++) {
+      text = text.replaceAll(withDia[i], withoutDia[i]);
+    }
+    return text;
+  }
+
+  SongVersionFilter _classifyTrackVersion(String title, String album) {
+    final normTitle = _normalizeText(title);
+    final normAlbum = _normalizeText(album);
+    final combined = '$normTitle $normAlbum';
+
+    if (_speedSlow8dRegex.hasMatch(combined)) {
+      return SongVersionFilter.speedSlow8d;
+    }
+    if (_instrumentalRegex.hasMatch(combined)) {
+      return SongVersionFilter.instrumental;
+    }
+    if (_extendedRegex.hasMatch(combined)) {
+      return SongVersionFilter.extended;
+    }
+    if (_remixRegex.hasMatch(combined)) {
+      return SongVersionFilter.remix;
+    }
+    if (_liveStrongRegex.hasMatch(combined) ||
+        _liveTagRegex.hasMatch(normTitle) ||
+        _liveTagRegex.hasMatch(normAlbum)) {
+      return SongVersionFilter.live;
+    }
+    return SongVersionFilter.original;
+  }
+
+  bool _matchesVersionFilter(String title, String album) {
+    if (_versionFilter == SongVersionFilter.all) return true;
+    return _classifyTrackVersion(title, album) == _versionFilter;
+  }
+
+  String? _versionBadgeLabel(SongVersionFilter version) {
+    switch (version) {
+      case SongVersionFilter.all:
+      case SongVersionFilter.original:
+        return null;
+      case SongVersionFilter.remix:
+        return 'REMIX';
+      case SongVersionFilter.extended:
+        return 'EXTENDIDO';
+      case SongVersionFilter.live:
+        return 'LIVE';
+      case SongVersionFilter.speedSlow8d:
+        return 'SPED / SLOWED / 8D';
+      case SongVersionFilter.instrumental:
+        return 'INSTRUMENTAL';
+    }
+  }
+
+  String? _variantSearchKeyword(SongVersionFilter filter) {
+    switch (filter) {
+      case SongVersionFilter.all:
+      case SongVersionFilter.original:
+        return null;
+      case SongVersionFilter.remix:
+        return 'remix';
+      case SongVersionFilter.extended:
+        return 'extended';
+      case SongVersionFilter.live:
+        return 'live';
+      case SongVersionFilter.speedSlow8d:
+        return 'slowed sped up';
+      case SongVersionFilter.instrumental:
+        return 'instrumental karaoke';
+    }
+  }
+
   void _scheduleOnlineSearch(String rawQuery, {bool immediate = false}) {
     _debounceTimer?.cancel();
     final trimmed = rawQuery.trim();
 
     if (trimmed.length < 2) {
       _searchToken++;
+      _variantToken++;
       setState(() {
         _isLoadingOnline = false;
+        _isLoadingVariant = false;
         _onlineError = null;
         _lastFetchedQuery = '';
         _onlineResults = const OnlineSearchResults();
+        _lastVariantKey = '';
+        _variantOnlineTracks = const [];
       });
       return;
     }
 
     if (_sourceFilter == SearchSourceFilter.local) return;
-    if (trimmed == _lastFetchedQuery && _onlineError == null) return;
+
+    if (trimmed == _lastFetchedQuery && _onlineError == null) {
+      _fetchVariantTracksIfNeeded(trimmed);
+      return;
+    }
 
     if (immediate) {
       _runOnlineSearch(trimmed);
+      _fetchVariantTracksIfNeeded(trimmed);
     } else {
       setState(() {
         _isLoadingOnline = true;
@@ -148,6 +269,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
       });
       _debounceTimer = Timer(const Duration(milliseconds: 380), () {
         _runOnlineSearch(trimmed);
+        _fetchVariantTracksIfNeeded(trimmed);
       });
     }
   }
@@ -173,6 +295,42 @@ class _SearchViewState extends ConsumerState<SearchView> {
         _onlineError = 'No se pudo conectar para buscar online. Comprueba tu conexión.';
         _isLoadingOnline = false;
       });
+    }
+  }
+
+  Future<void> _fetchVariantTracksIfNeeded(String query) async {
+    if (_sourceFilter == SearchSourceFilter.local) return;
+    final keyword = _variantSearchKeyword(_versionFilter);
+    if (keyword == null || query.trim().length < 2) {
+      if (_variantOnlineTracks.isNotEmpty || _isLoadingVariant) {
+        setState(() {
+          _variantOnlineTracks = const [];
+          _isLoadingVariant = false;
+          _lastVariantKey = '';
+        });
+      }
+      return;
+    }
+
+    final key = '${query.trim().toLowerCase()}|${_versionFilter.name}';
+    if (key == _lastVariantKey) return;
+
+    final token = ++_variantToken;
+    setState(() => _isLoadingVariant = true);
+
+    try {
+      final fetched = await ref
+          .read(onlineSearchServiceProvider)
+          .searchTracksByVariant(query, keyword);
+      if (!mounted || token != _variantToken) return;
+      setState(() {
+        _variantOnlineTracks = fetched;
+        _lastVariantKey = key;
+        _isLoadingVariant = false;
+      });
+    } catch (_) {
+      if (!mounted || token != _variantToken) return;
+      setState(() => _isLoadingVariant = false);
     }
   }
 
@@ -211,9 +369,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
     required bool selected,
     required VoidCallback onTap,
     IconData? icon,
-    bool accentGreen = true,
+    Color activeBg = const Color(0xFF1DB954),
+    double fontSize = 12,
   }) {
-    final activeBg = accentGreen ? const Color(0xFF1DB954) : Colors.white;
     return InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: onTap,
@@ -239,7 +397,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
               style: TextStyle(
                 color: selected ? Colors.black : Colors.white,
                 fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                fontSize: 12,
+                fontSize: fontSize,
               ),
             ),
           ],
@@ -249,6 +407,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   Widget _buildFilterBars() {
+    final bool showVersionRow = _categoryFilter == SearchCategoryFilter.all ||
+        _categoryFilter == SearchCategoryFilter.songs;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -287,48 +448,144 @@ class _SearchViewState extends ConsumerState<SearchView> {
           ),
         ),
         const SizedBox(height: 8),
-        // 2. Filtro de categoría
+
+        // 2. Filtro de categoría: Todo / Canciones / Artistas / Álbumes / Playlists
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
               _buildFilterChip(
                 label: 'Todo',
-                accentGreen: false,
+                activeBg: Colors.white,
                 selected: _categoryFilter == SearchCategoryFilter.all,
                 onTap: () => setState(() => _categoryFilter = SearchCategoryFilter.all),
               ),
               const SizedBox(width: 8),
               _buildFilterChip(
                 label: 'Canciones',
-                accentGreen: false,
+                activeBg: Colors.white,
                 selected: _categoryFilter == SearchCategoryFilter.songs,
                 onTap: () => setState(() => _categoryFilter = SearchCategoryFilter.songs),
               ),
               const SizedBox(width: 8),
               _buildFilterChip(
                 label: 'Artistas',
-                accentGreen: false,
+                activeBg: Colors.white,
                 selected: _categoryFilter == SearchCategoryFilter.artists,
                 onTap: () => setState(() => _categoryFilter = SearchCategoryFilter.artists),
               ),
               const SizedBox(width: 8),
               _buildFilterChip(
                 label: 'Álbumes',
-                accentGreen: false,
+                activeBg: Colors.white,
                 selected: _categoryFilter == SearchCategoryFilter.albums,
                 onTap: () => setState(() => _categoryFilter = SearchCategoryFilter.albums),
               ),
               const SizedBox(width: 8),
               _buildFilterChip(
                 label: 'Playlists',
-                accentGreen: false,
+                activeBg: Colors.white,
                 selected: _categoryFilter == SearchCategoryFilter.playlists,
                 onTap: () => setState(() => _categoryFilter = SearchCategoryFilter.playlists),
               ),
             ],
           ),
         ),
+
+        // 3. Filtro por tipo / versión de canción (visible en Todo o Canciones)
+        if (showVersionRow) ...[
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildFilterChip(
+                  label: 'Todas las versiones',
+                  icon: Icons.tune,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.all,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.all);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildFilterChip(
+                  label: 'Original / Remaster',
+                  icon: Icons.album_outlined,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.original,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.original);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildFilterChip(
+                  label: 'Remix',
+                  icon: Icons.autorenew,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.remix,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.remix);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildFilterChip(
+                  label: 'Extendido',
+                  icon: Icons.unfold_more,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.extended,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.extended);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildFilterChip(
+                  label: 'Live / Directo',
+                  icon: Icons.mic_external_on_outlined,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.live,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.live);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildFilterChip(
+                  label: 'Speed Up / Slowed / 8D',
+                  icon: Icons.speed,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.speedSlow8d,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.speedSlow8d);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildFilterChip(
+                  label: 'Instrumental / Karaoke',
+                  icon: Icons.piano,
+                  fontSize: 11.5,
+                  activeBg: const Color(0xFF38BDF8),
+                  selected: _versionFilter == SongVersionFilter.instrumental,
+                  onTap: () {
+                    setState(() => _versionFilter = SongVersionFilter.instrumental);
+                    _fetchVariantTracksIfNeeded(widget.query);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -390,6 +647,33 @@ class _SearchViewState extends ConsumerState<SearchView> {
     );
   }
 
+  Widget _buildVersionTag(String title, String album) {
+    final badge = _versionBadgeLabel(_classifyTrackVersion(title, album));
+    if (badge == null) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF38BDF8).withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+          width: 0.8,
+        ),
+      ),
+      child: Text(
+        badge,
+        style: const TextStyle(
+          color: Color(0xFF7DD3FC),
+          fontSize: 9.5,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+
   Widget _buildLocalSongTile({
     required Song song,
     required List<Song> queue,
@@ -437,11 +721,18 @@ class _SearchViewState extends ConsumerState<SearchView> {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    '${song.artist}${song.album != 'Desconocido' && song.album != 'Spotify Import' ? ' • ${song.album}' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  Row(
+                    children: [
+                      _buildVersionTag(song.title, song.album),
+                      Expanded(
+                        child: Text(
+                          '${song.artist}${song.album != 'Desconocido' && song.album != 'Spotify Import' ? ' • ${song.album}' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -539,11 +830,18 @@ class _SearchViewState extends ConsumerState<SearchView> {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    '${track.artist} • ${track.album}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  Row(
+                    children: [
+                      _buildVersionTag(track.title, track.album),
+                      Expanded(
+                        child: Text(
+                          '${track.artist} • ${track.album}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -611,6 +909,28 @@ class _SearchViewState extends ConsumerState<SearchView> {
     );
   }
 
+  List<OnlineTrack> _buildFilteredOnlineTracks() {
+    final seenIds = <int>{};
+    final merged = <OnlineTrack>[];
+
+    for (final t in _onlineResults.tracks) {
+      if (_matchesVersionFilter(t.title, t.album) && seenIds.add(t.id)) {
+        merged.add(t);
+      }
+    }
+
+    if (_versionFilter != SongVersionFilter.all &&
+        _versionFilter != SongVersionFilter.original) {
+      for (final t in _variantOnlineTracks) {
+        if (_matchesVersionFilter(t.title, t.album) && seenIds.add(t.id)) {
+          merged.add(t);
+        }
+      }
+    }
+
+    return merged;
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(playerStateStreamProvider);
@@ -621,13 +941,16 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final normQuery = AppDatabase.normalizeMusicText(trimmedQuery, isTitle: false);
     final cardWidth = widget.isMobile ? 130.0 : 150.0;
 
-    // Filtrado local instantáneo
+    // Filtrado local instantáneo (texto + tipo/versión de canción)
     final localSongs = normQuery.isEmpty
         ? const <Song>[]
         : widget.allLocalSongs.where((s) {
-            return AppDatabase.normalizeMusicText(s.title, isTitle: false).contains(normQuery) ||
-                AppDatabase.normalizeMusicText(s.artist, isTitle: false).contains(normQuery) ||
-                AppDatabase.normalizeMusicText(s.album, isTitle: false).contains(normQuery);
+            final matchesQuery =
+                AppDatabase.normalizeMusicText(s.title, isTitle: false).contains(normQuery) ||
+                    AppDatabase.normalizeMusicText(s.artist, isTitle: false).contains(normQuery) ||
+                    AppDatabase.normalizeMusicText(s.album, isTitle: false).contains(normQuery);
+            if (!matchesQuery) return false;
+            return _matchesVersionFilter(s.title, s.album);
           }).toList();
 
     final localPlaylists = normQuery.isEmpty
@@ -678,6 +1001,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
     final localAlbums = localAlbumsMap.values.toList();
     final localArtists = localArtistsMap.values.toList();
+    final onlineTracks = _buildFilteredOnlineTracks();
 
     final showLocal = _sourceFilter != SearchSourceFilter.online;
     final showOnline = _sourceFilter != SearchSourceFilter.local;
@@ -696,12 +1020,13 @@ class _SearchViewState extends ConsumerState<SearchView> {
         (showAlbums && localAlbums.isNotEmpty) ||
         (showArtists && localArtists.isNotEmpty);
 
-    final hasOnlineResults = (showSongs && _onlineResults.tracks.isNotEmpty) ||
+    final hasOnlineResults = (showSongs && onlineTracks.isNotEmpty) ||
         (showPlaylists && _onlineResults.playlists.isNotEmpty) ||
         (showAlbums && _onlineResults.albums.isNotEmpty) ||
         (showArtists && _onlineResults.artists.isNotEmpty);
 
     final int songPreviewCap = _categoryFilter == SearchCategoryFilter.songs ? 50 : 6;
+    final bool anyOnlineLoading = _isLoadingOnline || _isLoadingVariant;
 
     return Container(
       color: const Color(0xFF121212),
@@ -716,7 +1041,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
         children: [
           _buildFilterBars(),
           const SizedBox(height: 10),
-          if (_isLoadingOnline && showOnline && trimmedQuery.length >= 2)
+          if (anyOnlineLoading && showOnline && trimmedQuery.length >= 2)
             const LinearProgressIndicator(
               minHeight: 2,
               color: Color(0xFF1DB954),
@@ -741,7 +1066,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         ),
                         SizedBox(height: 6),
                         Text(
-                          'Puedes filtrar entre tu biblioteca local y el catálogo online.',
+                          'Filtra por origen, categoría o tipo de versión (Remix, Live, Slowed, Instrumental...).',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey, fontSize: 13),
                         ),
@@ -781,7 +1106,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
                             padding: EdgeInsets.symmetric(vertical: 40),
                             child: Center(
                               child: Text(
-                                'No se encontraron resultados en tu biblioteca.',
+                                'No se encontraron resultados en tu biblioteca con estos filtros.',
+                                textAlign: TextAlign.center,
                                 style: TextStyle(color: Colors.grey, fontSize: 14),
                               ),
                             ),
@@ -938,26 +1264,26 @@ class _SearchViewState extends ConsumerState<SearchView> {
                               ],
                             ),
                           )
-                        else if (!_isLoadingOnline && !hasOnlineResults)
+                        else if (!anyOnlineLoading && !hasOnlineResults)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 24),
                             child: Text(
-                              'No se encontraron resultados online para esta búsqueda.',
+                              'No se encontraron resultados online con estos filtros.',
                               style: TextStyle(color: Colors.grey, fontSize: 13),
                             ),
                           ),
 
-                        if (showSongs && _onlineResults.tracks.isNotEmpty) ...[
+                        if (showSongs && onlineTracks.isNotEmpty) ...[
                           _buildSectionTitle(
                             'Canciones online',
                             onShowAll: (_categoryFilter == SearchCategoryFilter.all &&
-                                    _onlineResults.tracks.length > songPreviewCap)
+                                    onlineTracks.length > songPreviewCap)
                                 ? () => setState(
                                       () => _categoryFilter = SearchCategoryFilter.songs,
                                     )
                                 : null,
                           ),
-                          ..._onlineResults.tracks.take(songPreviewCap).map(
+                          ...onlineTracks.take(songPreviewCap).map(
                                 (track) => Padding(
                                   padding: const EdgeInsets.only(bottom: 6),
                                   child: _buildOnlineTrackTile(

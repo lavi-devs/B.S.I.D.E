@@ -165,6 +165,20 @@ class OnlineSearchService {
     );
   }
 
+  /// Búsqueda dirigida para encontrar versiones específicas (remix, live, slowed, instrumental, etc.)
+  Future<List<OnlineTrack>> searchTracksByVariant(
+    String query,
+    String variantKeyword,
+  ) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || variantKeyword.trim().isEmpty) return const [];
+
+    final combined = Uri.encodeQueryComponent('$trimmed${variantKeyword.trim()}');
+    final items =
+        await _fetchList('https://api.deezer.com/search/track?q=$combined&limit=25');
+    return items.map((item) => _parseTrack(item)).whereType<OnlineTrack>().toList();
+  }
+
   Future<List<OnlineTrack>> fetchAlbumTracks(
     int albumId, {
     required String albumTitle,
