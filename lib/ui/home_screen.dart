@@ -408,7 +408,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Future<Song> _ensureOnlineTrackInDb(OnlineTrack track) async {
     final db = ref.read(databaseProvider);
-    final existing = await db.findMatchingSong(track.title, track.artist);
+    final existing = await db.findMatchingSong(
+      track.title,
+      track.artist,
+      durationSeconds: track.durationSeconds,
+      album: track.album,
+      requireAlbumMatchIfKnown: true,
+    );
 
     if (existing != null) {
       final needsAlbum = existing.album == 'Spotify Import' || existing.album == 'Desconocido';

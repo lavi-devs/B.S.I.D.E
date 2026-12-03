@@ -60,15 +60,12 @@ class DownloaderService extends ChangeNotifier {
     try {
       final header = await file.openRead(0, 12).expand((chunk) => chunk).toList();
       if (header.length >= 4) {
-        // WebM / Matroska (EBML)
         if (header[0] == 0x1A && header[1] == 0x45 && header[2] == 0xDF && header[3] == 0xA3) {
           return '.webm';
         }
-        // Ogg
         if (header[0] == 0x4F && header[1] == 0x67 && header[2] == 0x67 && header[3] == 0x53) {
           return '.ogg';
         }
-        // MP3 (ID3 o trama MPEG)
         if ((header[0] == 0x49 && header[1] == 0x44 && header[2] == 0x33) ||
             (header[0] == 0xFF && (header[1] & 0xE0) == 0xE0)) {
           return '.mp3';
@@ -76,6 +73,24 @@ class DownloaderService extends ChangeNotifier {
       }
     } catch (_) {}
     return '.m4a';
+  }
+
+  /// Limpia ruido de remaster/año pero conserva etiquetas clave (Edit, Live, Remix, Extended, Slowed...)
+  String _buildYoutubeSearchTitle(String rawTitle) {
+    var title = rawTitle.trim();
+    title = title.replaceAll(
+      RegExp(
+        r'[\(\[][^\)\]]*(remaster\w*|deluxe|anniversary|mono|stereo|19\d\d|20\d\d)[^\)\]]*[\)\]]',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    title = title.replaceAll(
+      RegExp(r'\s+[-–—/]\s+.*(remaster\w*|19\d\d|20\d\d).*$', caseSensitive: false),
+      ' ',
+    );
+    title = title.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return title.isNotEmpty ? title : rawTitle.trim();
   }
 
   Future<String> _ensureYtDlpBinary() {
@@ -328,16 +343,44 @@ class DownloaderService extends ChangeNotifier {
     try {
       await _db.updateSongDownloadStatus(songId: song.id, status: 'DOWNLOADING');
 
-      final cleanTitle = AppDatabase.normalizeMusicText(song.title, isTitle: true);
-      final searchQuery = '${song.artist} - $cleanTitle Official Audio';
+      final searchTitle = _buildYoutubeSearchTitle(song.title);
+      final searchQuery = '${song.artist} - $searchTitle Official Audio';
       String targetQueryOrUrl = 'ytsearch1:$searchQuery';
       int finalDuration = song.durationSeconds;
 
       try {
-        final searchResults = await yt.search
+        final primaryResults = await yt.search
             .search(searchQuery)
             .timeout(const Duration(seconds: 10));
-        final selectedVideo = _selectBestMatch(searchResults, song.durationSeconds, song.title);
+        final allCandidates = List<Video>.from(primaryResults);
+        Video? selectedVideo = _selectBestMatch(allCandidates, song.durationSeconds, song.title);
+
+        // Si tenemos duración objetivo y la mejor coincidencia sigue lejos (> 10s), hacer 2ª búsqueda
+        if (song.durationSeconds > 0) {
+          final bestDur = selectedVideo?.duration?.inSeconds ?? 0;
+          final bestDiff = bestDur > 0 ? (bestDur - song.durationSeconds).abs() : 999999;
+
+          if (bestDiff > 10) {
+            final bool needsShorterEdit =
+                bestDur > 0 && (bestDur - song.durationSeconds) > 45;
+            final fallbackQuery = needsShorterEdit
+                ? '${song.artist} - $searchTitle radio edit single version'
+                : '${song.artist} - $searchTitle';
+            try {
+              final extraResults = await yt.search
+                  .search(fallbackQuery)
+                  .timeout(const Duration(seconds: 8));
+              final seen = allCandidates.map((v) => v.id.value).toSet();
+              for (final v in extraResults) {
+                if (seen.add(v.id.value)) {
+                  allCandidates.add(v);
+                }
+              }
+              selectedVideo = _selectBestMatch(allCandidates, song.durationSeconds, song.title);
+            } catch (_) {}
+          }
+        }
+
         if (selectedVideo != null) {
           targetQueryOrUrl = 'https://www.youtube.com/watch?v=${selectedVideo.id.value}';
           finalDuration = selectedVideo.duration?.inSeconds ?? song.durationSeconds;
@@ -360,6 +403,7 @@ class DownloaderService extends ChangeNotifier {
       final safeName = '${song.artist} - ${song.title}'
           .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
           .trim();
+      final shortId = song.id.length >= 6 ? song.id.substring(0, 6) : song.id;
       final tempPath = p.join(downloadDir.path, '${song.id}.temp.audio');
       tempFile = File(tempPath);
 
@@ -428,9 +472,9 @@ class DownloaderService extends ChangeNotifier {
         return false;
       }
 
-      // Asignar la extensión real según los bytes de cabecera del archivo
+      // Asignar la extensión real con sufijo único para no sobrescribir otras versiones
       final realExt = await _detectAudioExtension(tempFile);
-      final finalPath = p.join(downloadDir.path, '$safeName$realExt');
+      final finalPath = p.join(downloadDir.path, '$safeName [$shortId]$realExt');
 
       final finalFile = File(finalPath);
       if (await finalFile.exists()) {
@@ -494,24 +538,18 @@ class DownloaderService extends ChangeNotifier {
 
     final pool = cleanCandidates.isNotEmpty ? cleanCandidates : candidates;
 
-    for (final video in pool) {
-      final dur = video.duration?.inSeconds ?? 0;
-      if ((dur - targetSeconds).abs() <= 2) {
-        return video;
-      }
-    }
-
-    Video? closest;
+    Video? best;
     int minDiff = 999999;
     for (final video in pool) {
       final dur = video.duration?.inSeconds ?? 0;
+      if (dur <= 0) continue;
       final diff = (dur - targetSeconds).abs();
-      if (diff <= 8 && diff < minDiff) {
+      if (diff < minDiff) {
         minDiff = diff;
-        closest = video;
+        best = video;
       }
     }
 
-    return closest ?? pool.first;
+    return best ?? pool.first;
   }
 }

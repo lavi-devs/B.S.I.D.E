@@ -63,6 +63,72 @@ class _LocalArtistMatch {
   });
 }
 
+/// Empareja cada canción local con como máximo UNA pista online (la más exacta por álbum, título y duración)
+Map<int, Song> _buildOnlineToLocalMatchMap({
+  required List<OnlineTrack> onlineTracks,
+  required List<Song> localSongs,
+}) {
+  final result = <int, Song>{};
+  if (onlineTracks.isEmpty || localSongs.isEmpty) return result;
+
+  final sortedLocals = List<Song>.from(localSongs)
+    ..sort((a, b) {
+      final aLocal = (a.localFilePath != null && a.status == 'LOCAL') ? 0 : 1;
+      final bLocal = (b.localFilePath != null && b.status == 'LOCAL') ? 0 : 1;
+      return aLocal.compareTo(bLocal);
+    });
+
+  for (final local in sortedLocals) {
+    OnlineTrack? bestTrack;
+    int bestScore = -999999;
+
+    for (final track in onlineTracks) {
+      if (result.containsKey(track.id)) continue;
+
+      final matches = AppDatabase.tracksMatch(
+        titleA: track.title,
+        artistA: track.artist,
+        albumA: track.album,
+        durationA: track.durationSeconds,
+        titleB: local.title,
+        artistB: local.artist,
+        albumB: local.album,
+        durationB: local.durationSeconds,
+        requireAlbumMatchIfKnown: true,
+      );
+      if (!matches) continue;
+
+      int score = 0;
+      if (track.title.trim().toLowerCase() == local.title.trim().toLowerCase()) {
+        score += 30;
+      }
+      if (AppDatabase.isKnownAlbum(track.album) && AppDatabase.isKnownAlbum(local.album)) {
+        final tAlb = track.album.trim().toLowerCase();
+        final lAlb = local.album.trim().toLowerCase();
+        if (tAlb == lAlb) {
+          score += 40;
+        } else if (tAlb.contains(lAlb) || lAlb.contains(tAlb)) {
+          score += 20;
+        }
+      }
+      if (track.durationSeconds > 0 && local.durationSeconds > 0) {
+        score -= (track.durationSeconds - local.durationSeconds).abs() * 3;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestTrack = track;
+      }
+    }
+
+    if (bestTrack != null) {
+      result[bestTrack.id] = local;
+    }
+  }
+
+  return result;
+}
+
 class SearchView extends ConsumerStatefulWidget {
   final String query;
   final List<Song> allLocalSongs;
@@ -108,7 +174,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     r'\b(extended|extended\s*mix|extended\s*version|full\s*length|long\s*version|club\s*version|version\s*extendida|maxi\s*single)\b|12["”\x27]?\s*mix\b',
   );
   static final RegExp _remixRegex = RegExp(
-    r'\b(remix|rmx|club\s*mix|dance\s*mix|dub\s*mix|radio\s*edit|rework|mashup|bootleg|flip|vip\s*mix)\b|[\(\[\-–—]\s*mix\b',
+    r'\b(remix|rmx|club\s*mix|dance\s*mix|dub\s*mix|rework|mashup|bootleg|flip|vip\s*mix)\b|[\(\[\-–—]\s*mix\b',
   );
   static final RegExp _liveStrongRegex = RegExp(
     r'\b(en\s*vivo|en\s*directo|unplugged|acoustic|acustico|live\s+at|live\s+from|live\s+in|live\s+on|live\s+session|live\s+version|live\s+recording|tiny\s*desk)\b',
@@ -336,27 +402,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
   bool _isSongLocal(Song s) => s.localFilePath != null && s.status == 'LOCAL';
 
-  Song? _findMatchingLocalSong(OnlineTrack track) {
-    final normTitle = AppDatabase.normalizeMusicText(track.title, isTitle: true);
-    final normArtist = AppDatabase.normalizeMusicText(track.artist, isTitle: false);
-    if (normTitle.isEmpty) return null;
-
-    Song? fallbackMatch;
-    for (final s in widget.allLocalSongs) {
-      final sTitle = AppDatabase.normalizeMusicText(s.title, isTitle: true);
-      if (sTitle != normTitle) continue;
-      final sArtist = AppDatabase.normalizeMusicText(s.artist, isTitle: false);
-      final artistMatches = sArtist == normArtist ||
-          sArtist.contains(normArtist) ||
-          normArtist.contains(sArtist);
-      if (artistMatches) {
-        if (_isSongLocal(s)) return s;
-        fallbackMatch ??= s;
-      }
-    }
-    return fallbackMatch;
-  }
-
   String _formatSeconds(int totalSeconds) {
     if (totalSeconds <= 0) return '--:--';
     final min = totalSeconds ~/ 60;
@@ -413,7 +458,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 1. Filtro de origen: Todo / En tu biblioteca / Online
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -448,8 +492,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
           ),
         ),
         const SizedBox(height: 8),
-
-        // 2. Filtro de categoría: Todo / Canciones / Artistas / Álbumes / Playlists
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -491,8 +533,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
             ],
           ),
         ),
-
-        // 3. Filtro por tipo / versión de canción (visible en Todo o Canciones)
         if (showVersionRow) ...[
           const SizedBox(height: 8),
           SingleChildScrollView(
@@ -785,10 +825,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
   Widget _buildOnlineTrackTile({
     required OnlineTrack track,
+    required Song? matched,
     required DownloaderService downloader,
     required String? currentSongId,
   }) {
-    final matched = _findMatchingLocalSong(track);
     final isLocal = matched != null && _isSongLocal(matched);
     final isDownloading = matched != null && matched.status == 'DOWNLOADING';
     final isCurrent = matched != null && matched.id == currentSongId;
@@ -941,7 +981,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final normQuery = AppDatabase.normalizeMusicText(trimmedQuery, isTitle: false);
     final cardWidth = widget.isMobile ? 130.0 : 150.0;
 
-    // Filtrado local instantáneo (texto + tipo/versión de canción)
     final localSongs = normQuery.isEmpty
         ? const <Song>[]
         : widget.allLocalSongs.where((s) {
@@ -1002,6 +1041,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final localAlbums = localAlbumsMap.values.toList();
     final localArtists = localArtistsMap.values.toList();
     final onlineTracks = _buildFilteredOnlineTracks();
+    final onlineMatchMap = _buildOnlineToLocalMatchMap(
+      onlineTracks: onlineTracks,
+      localSongs: widget.allLocalSongs,
+    );
 
     final showLocal = _sourceFilter != SearchSourceFilter.online;
     final showOnline = _sourceFilter != SearchSourceFilter.local;
@@ -1079,7 +1122,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
                     children: [
-                      // ==================== SECCIÓN LOCAL ====================
                       if (showLocal) ...[
                         if (_sourceFilter == SearchSourceFilter.all)
                           const Padding(
@@ -1210,7 +1252,6 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         ],
                       ],
 
-                      // ==================== SECCIÓN ONLINE ====================
                       if (showOnline) ...[
                         if (_sourceFilter == SearchSourceFilter.all && hasLocalResults)
                           const Padding(
@@ -1288,6 +1329,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                                   padding: const EdgeInsets.only(bottom: 6),
                                   child: _buildOnlineTrackTile(
                                     track: track,
+                                    matched: onlineMatchMap[track.id],
                                     downloader: downloader,
                                     currentSongId: audioService.currentSong?.id,
                                   ),
@@ -1495,26 +1537,6 @@ class _OnlineCollectionDetailViewState
 
   bool _isSongLocal(Song s) => s.localFilePath != null && s.status == 'LOCAL';
 
-  Song? _findMatchingLocalSong(OnlineTrack track) {
-    final normTitle = AppDatabase.normalizeMusicText(track.title, isTitle: true);
-    final normArtist = AppDatabase.normalizeMusicText(track.artist, isTitle: false);
-    if (normTitle.isEmpty) return null;
-
-    Song? fallback;
-    for (final s in widget.allLocalSongs) {
-      final sTitle = AppDatabase.normalizeMusicText(s.title, isTitle: true);
-      if (sTitle != normTitle) continue;
-      final sArtist = AppDatabase.normalizeMusicText(s.artist, isTitle: false);
-      if (sArtist == normArtist ||
-          sArtist.contains(normArtist) ||
-          normArtist.contains(sArtist)) {
-        if (_isSongLocal(s)) return s;
-        fallback ??= s;
-      }
-    }
-    return fallback;
-  }
-
   String _formatSeconds(int totalSeconds) {
     if (totalSeconds <= 0) return '--:--';
     final min = totalSeconds ~/ 60;
@@ -1547,6 +1569,10 @@ class _OnlineCollectionDetailViewState
     final audioService = ref.watch(audioPlayerProvider);
     final downloader = ref.watch(downloaderProvider);
     final coverSize = widget.isMobile ? 88.0 : 124.0;
+    final detailMatchMap = _buildOnlineToLocalMatchMap(
+      onlineTracks: _tracks,
+      localSongs: widget.allLocalSongs,
+    );
 
     return Container(
       color: const Color(0xFF121212),
@@ -1722,7 +1748,7 @@ class _OnlineCollectionDetailViewState
                                 const Divider(height: 1, color: Color(0xFF242424)),
                             itemBuilder: (context, index) {
                               final track = _tracks[index];
-                              final matched = _findMatchingLocalSong(track);
+                              final matched = detailMatchMap[track.id];
                               final isLocal = matched != null && _isSongLocal(matched);
                               final isDownloading =
                                   matched != null && matched.status == 'DOWNLOADING';

@@ -298,12 +298,127 @@ class AppDatabase extends _$AppDatabase {
     return text.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  Future<Song?> findMatchingSong(String title, String artist) async {
+  static final RegExp _variantSpeedSlow8dRegex = RegExp(
+    r'\b(sped\s*up|speed\s*up|nightcore|slowed|reverb|8d|8d\s*audio|bass\s*boost(ed)?|anti[\s-]*nightcore)\b',
+  );
+  static final RegExp _variantInstrumentalRegex = RegExp(
+    r'\b(instrumental|karaoke|acapella|a\s*cappella|backing\s*track|off\s*vocal|minus\s*one|sin\s*voz|pista\s*instrumental)\b',
+  );
+  static final RegExp _variantExtendedRegex = RegExp(
+    r"""\b(extended|extended\s*mix|extended\s*version|full\s*length|long\s*version|club\s*version|version\s*extendida|maxi\s*single)\b|12["”']?\s*mix\b""",
+  );
+  static final RegExp _variantRemixRegex = RegExp(
+    r'\b(remix|rmx|club\s*mix|dance\s*mix|dub\s*mix|rework|mashup|bootleg|flip|vip\s*mix)\b',
+  );
+  static final RegExp _variantLiveStrongRegex = RegExp(
+    r'\b(en\s*vivo|en\s*directo|unplugged|acoustic|acustico|live\s+at|live\s+from|live\s+in|live\s+on|live\s+session|live\s+version|live\s+recording|tiny\s*desk)\b',
+  );
+  static final RegExp _variantLiveTagRegex = RegExp(
+    r'(?:[\(\[]\s*(?:live|directo|concert|concierto)\b|\s+[-–—/]\s*(?:live|directo|concert|concierto)\b)',
+  );
+
+  static String _stripAccentsLower(String input) {
+    var text = input.toLowerCase().trim();
+    const withDia = 'áàäâãéèëêíìïîóòöôõúùüûñç';
+    const withoutDia = 'aaaaaeeeeiiiiooooouuuunc';
+    for (int i = 0; i < withDia.length; i++) {
+      text = text.replaceAll(withDia[i], withoutDia[i]);
+    }
+    return text;
+  }
+
+  static String detectVariantKey(String title, [String? album]) {
+    final normTitle = _stripAccentsLower(title);
+    final normAlbum = _stripAccentsLower(album ?? '');
+    final combined = '$normTitle $normAlbum';
+
+    if (_variantSpeedSlow8dRegex.hasMatch(combined)) return 'speed_slow_8d';
+    if (_variantInstrumentalRegex.hasMatch(combined)) return 'instrumental';
+    if (_variantExtendedRegex.hasMatch(combined)) return 'extended';
+    if (_variantRemixRegex.hasMatch(combined)) return 'remix';
+    if (_variantLiveStrongRegex.hasMatch(combined) ||
+        _variantLiveTagRegex.hasMatch(normTitle) ||
+        _variantLiveTagRegex.hasMatch(normAlbum)) {
+      return 'live';
+    }
+    return 'original';
+  }
+
+  static bool isKnownAlbum(String? album) {
+    if (album == null) return false;
+    final lower = album.trim().toLowerCase();
+    return lower.isNotEmpty && lower != 'desconocido' && lower != 'spotify import';
+  }
+
+  static bool tracksMatch({
+    required String titleA,
+    required String artistA,
+    String? albumA,
+    int durationA = 0,
+    required String titleB,
+    required String artistB,
+    String? albumB,
+    int durationB = 0,
+    bool requireAlbumMatchIfKnown = false,
+    int maxDurationDiffSeconds = 12,
+  }) {
+    final normTitleA = normalizeMusicText(titleA, isTitle: true);
+    final normTitleB = normalizeMusicText(titleB, isTitle: true);
+    if (normTitleA.isEmpty || normTitleB.isEmpty) return false;
+
+    final normArtistA = normalizeMusicText(artistA, isTitle: false);
+    final normArtistB = normalizeMusicText(artistB, isTitle: false);
+
+    final sameTitle = normTitleA == normTitleB;
+    final artistMatches = normArtistA == normArtistB ||
+        normArtistA.contains(normArtistB) ||
+        normArtistB.contains(normArtistA) ||
+        normArtistA == 'artista desconocido' ||
+        normArtistB == 'artista desconocido';
+
+    final combinedInTitle = normArtistA.isNotEmpty &&
+        (normTitleB == '$normArtistA $normTitleA' || normTitleB == '$normTitleA $normArtistA');
+
+    if (!((sameTitle && artistMatches) || combinedInTitle)) {
+      return false;
+    }
+
+    // 1. Si ambas pistas tienen duración conocida, deben coincidir dentro de la tolerancia
+    if (durationA > 0 && durationB > 0) {
+      if ((durationA - durationB).abs() > maxDurationDiffSeconds) {
+        return false;
+      }
+    }
+
+    // 2. No mezclar versiones distintas (Live, Remix, Extended, Slowed, Instrumental)
+    if (detectVariantKey(titleA, albumA) != detectVariantKey(titleB, albumB)) {
+      return false;
+    }
+
+    // 3. Si ambos álbumes son reales, exigir que pertenezcan al mismo álbum
+    if (requireAlbumMatchIfKnown && isKnownAlbum(albumA) && isKnownAlbum(albumB)) {
+      final normAlbumA = normalizeMusicText(albumA!, isTitle: true);
+      final normAlbumB = normalizeMusicText(albumB!, isTitle: true);
+      if (normAlbumA.isNotEmpty && normAlbumB.isNotEmpty) {
+        final sameAlbum = normAlbumA == normAlbumB ||
+            normAlbumA.contains(normAlbumB) ||
+            normAlbumB.contains(normAlbumA);
+        if (!sameAlbum) return false;
+      }
+    }
+
+    return true;
+  }
+
+  Future<Song?> findMatchingSong(
+    String title,
+    String artist, {
+    int? durationSeconds,
+    String? album,
+    bool requireAlbumMatchIfKnown = false,
+  }) async {
     final allSongs = await select(songs).get();
     if (allSongs.isEmpty) return null;
-
-    final normTitle = normalizeMusicText(title, isTitle: true);
-    final normArtist = normalizeMusicText(artist, isTitle: false);
 
     allSongs.sort((a, b) {
       final aLocal = (a.status == 'LOCAL' && a.localFilePath != null) ? 0 : 1;
@@ -312,20 +427,17 @@ class AppDatabase extends _$AppDatabase {
     });
 
     for (final s in allSongs) {
-      final sTitle = normalizeMusicText(s.title, isTitle: true);
-      final sArtist = normalizeMusicText(s.artist, isTitle: false);
-
-      if (sTitle == normTitle && sTitle.isNotEmpty) {
-        final artistMatches = sArtist == normArtist ||
-            sArtist.contains(normArtist) ||
-            normArtist.contains(sArtist) ||
-            sArtist == 'artista desconocido';
-        if (artistMatches) return s;
-      }
-
-      if (normArtist.isNotEmpty &&
-          normTitle.isNotEmpty &&
-          (sTitle == '$normArtist $normTitle' || sTitle == '$normTitle $normArtist')) {
+      if (tracksMatch(
+        titleA: title,
+        artistA: artist,
+        albumA: album,
+        durationA: durationSeconds ?? 0,
+        titleB: s.title,
+        artistB: s.artist,
+        albumB: s.album,
+        durationB: s.durationSeconds,
+        requireAlbumMatchIfKnown: requireAlbumMatchIfKnown,
+      )) {
         return s;
       }
     }
@@ -345,24 +457,19 @@ class AppDatabase extends _$AppDatabase {
     int linkedCount = 0;
 
     for (final cloud in cloudSongs) {
-      final cTitle = normalizeMusicText(cloud.title, isTitle: true);
-      final cArtist = normalizeMusicText(cloud.artist, isTitle: false);
-      if (cTitle.isEmpty) continue;
-
       Song? matchedLocal;
       for (final local in localSongs) {
-        final lTitle = normalizeMusicText(local.title, isTitle: true);
-        final lArtist = normalizeMusicText(local.artist, isTitle: false);
-
-        final sameTitle = lTitle == cTitle;
-        final compatibleArtist = lArtist == cArtist ||
-            lArtist.contains(cArtist) ||
-            cArtist.contains(lArtist) ||
-            lArtist == 'artista desconocido';
-        final combinedInTitle = cArtist.isNotEmpty &&
-            (lTitle == '$cArtist $cTitle' || lTitle == '$cTitle $cArtist');
-
-        if ((sameTitle && compatibleArtist) || combinedInTitle) {
+        if (tracksMatch(
+          titleA: cloud.title,
+          artistA: cloud.artist,
+          albumA: cloud.album,
+          durationA: cloud.durationSeconds,
+          titleB: local.title,
+          artistB: local.artist,
+          albumB: local.album,
+          durationB: local.durationSeconds,
+          maxDurationDiffSeconds: 15,
+        )) {
           matchedLocal = local;
           break;
         }
