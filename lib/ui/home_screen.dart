@@ -508,6 +508,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  Future<void> _importOnlineCollectionByTarget(OnlineCollectionTarget target) async {
+    _showTimedSnackBar('Guardando playlist "${target.title}"...');
+    try {
+      final service = ref.read(onlineSearchServiceProvider);
+      final tracks = await service.fetchPlaylistTracks(target.id);
+      if (tracks.isEmpty) {
+        _showTimedSnackBar('No se encontraron canciones en "${target.title}"');
+        return;
+      }
+      await _importOnlineCollectionAsPlaylist(target, tracks);
+    } catch (_) {
+      _showTimedSnackBar('No se pudo guardar la playlist online');
+    }
+  }
+
   Future<void> _downloadAllOnlineTracks(List<OnlineTrack> tracks) async {
     if (tracks.isEmpty) return;
     final ensured = <Song>[];
@@ -2181,7 +2196,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         size: tileSize,
                         borderRadius: 0,
                       ),
-                      // Degradado oscuro inferior para que el título sea siempre legible
                       Positioned.fill(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
@@ -2197,7 +2211,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           ),
                         ),
                       ),
-                      // Nombre sobre el logo, abajo a la izquierda
                       Positioned(
                         left: 7,
                         right: 7,
@@ -2346,7 +2359,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
     }
 
-    // MODO CUADRÍCULA (2 columnas, solo logos con nombre abajo a la izquierda)
     if (_playlistViewMode == PlaylistSidebarViewMode.grid) {
       PlaylistFolder? activeGridFolder;
       if (_openedGridFolderId != null) {
@@ -2458,7 +2470,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       );
     }
 
-    // MODO LISTA (por defecto, iconos y nombres más grandes, sin papelera)
     final listChildren = <Widget>[];
     for (final folder in folders) {
       final folderPlaylists = playlistsByFolder[folder.id] ?? const <Playlist>[];
@@ -2782,7 +2793,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             const SizedBox(height: 16),
             const Divider(color: Color(0xFF282828)),
 
-            // Encabezado "TUS PLAYLISTS" + botones para cambiar estilo visual (Lista / Cuadrícula)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -3214,7 +3224,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final bool isDesktopPlatform =
         Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
-    // En Android solo se sale de la app si está en el menú principal (Inicio sin sección abierta y sin drawer abierto)
     final bool isAtRootHome =
         _currentView == SelectedView.home && _expandedHomeSection == null;
     final bool allowSystemPop = isAtRootHome && !_isDrawerOpen;
@@ -3297,6 +3306,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   onDownloadOnlineTrack: _downloadOnlineTrack,
                   onAddOnlineTrackToPlaylist: (track) =>
                       _addOnlineTrackToPlaylist(track, allPlaylists),
+                  onAddSongToQueue: _addSongToQueue,
+                  onShowSongContextMenu: ({
+                    required Offset globalPosition,
+                    required Song song,
+                  }) =>
+                      _showSongContextMenu(
+                    globalPosition: globalPosition,
+                    song: song,
+                    allPlaylists: allPlaylists,
+                    isLocal: _isSongLocal(song),
+                    isDownloading: song.status == 'DOWNLOADING',
+                  ),
+                  onShowPlaylistContextMenu: ({
+                    required Offset globalPosition,
+                    required Playlist playlist,
+                  }) =>
+                      _showPlaylistContextMenu(
+                    globalPosition: globalPosition,
+                    playlist: playlist,
+                    plSongs: playlistSongsMap[playlist.id] ?? const [],
+                    allPlaylists: allPlaylists,
+                    allFolders: allFolders,
+                  ),
+                  onImportOnlineCollectionByTarget: _importOnlineCollectionByTarget,
                 );
               }
 
@@ -3324,6 +3357,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       _addOnlineTrackToPlaylist(track, allPlaylists),
                   onImportCollectionAsPlaylist: _importOnlineCollectionAsPlaylist,
                   onDownloadAllTracks: _downloadAllOnlineTracks,
+                  onAddSongToQueue: _addSongToQueue,
+                  onShowSongContextMenu: ({
+                    required Offset globalPosition,
+                    required Song song,
+                  }) =>
+                      _showSongContextMenu(
+                    globalPosition: globalPosition,
+                    song: song,
+                    allPlaylists: allPlaylists,
+                    isLocal: _isSongLocal(song),
+                    isDownloading: song.status == 'DOWNLOADING',
+                  ),
                 );
               }
 
@@ -4265,7 +4310,7 @@ class _FastMusicScrollbarState extends State<_FastMusicScrollbar> {
           }
 
           final usableHeight =
-            (trackHeight - _trackVerticalPadding * 2).clamp(0.0, double.infinity);
+              (trackHeight - _trackVerticalPadding * 2).clamp(0.0, double.infinity);
           final bool canScroll = hasPosition &&
               maxExtent > 0.0 &&
               viewport > 0.0 &&
@@ -4280,7 +4325,7 @@ class _FastMusicScrollbarState extends State<_FastMusicScrollbar> {
           final maxThumb = (usableHeight * 0.55).clamp(16.0, usableHeight);
           final minThumb = 44.0.clamp(16.0, maxThumb);
           final thumbHeight =
-            ((viewport / totalContent) * usableHeight).clamp(minThumb, maxThumb);
+              ((viewport / totalContent) * usableHeight).clamp(minThumb, maxThumb);
           final availableTrack = (usableHeight - thumbHeight).clamp(1.0, double.infinity);
           final scrollFraction = (pixels / maxExtent).clamp(0.0, 1.0);
           final thumbTop = _trackVerticalPadding + scrollFraction * availableTrack;

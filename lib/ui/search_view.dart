@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import '../services/downloader_service.dart';
 import '../services/online_search_service.dart';
 import '../state/providers.dart';
 import 'cover_widgets.dart';
+import 'queue_sheet.dart';
 
 enum SearchSourceFilter { all, local, online }
 enum SearchCategoryFilter { all, songs, artists, albums, playlists }
@@ -142,6 +144,12 @@ class SearchView extends ConsumerStatefulWidget {
   final ValueChanged<OnlineCollectionTarget> onOpenOnlineCollection;
   final Future<void> Function(OnlineTrack track) onDownloadOnlineTrack;
   final Future<void> Function(OnlineTrack track) onAddOnlineTrackToPlaylist;
+  final void Function(Song song, {required bool isLocal}) onAddSongToQueue;
+  final Future<void> Function({required Offset globalPosition, required Song song})
+      onShowSongContextMenu;
+  final Future<void> Function({required Offset globalPosition, required Playlist playlist})
+      onShowPlaylistContextMenu;
+  final Future<void> Function(OnlineCollectionTarget target)? onImportOnlineCollectionByTarget;
 
   const SearchView({
     super.key,
@@ -157,6 +165,10 @@ class SearchView extends ConsumerStatefulWidget {
     required this.onOpenOnlineCollection,
     required this.onDownloadOnlineTrack,
     required this.onAddOnlineTrackToPlaylist,
+    required this.onAddSongToQueue,
+    required this.onShowSongContextMenu,
+    required this.onShowPlaylistContextMenu,
+    this.onImportOnlineCollectionByTarget,
   });
 
   @override
@@ -171,7 +183,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     r'\b(instrumental|karaoke|acapella|a\s*cappella|backing\s*track|off\s*vocal|minus\s*one|sin\s*voz|pista\s*instrumental)\b',
   );
   static final RegExp _extendedRegex = RegExp(
-    r'\b(extended|extended\s*mix|extended\s*version|full\s*length|long\s*version|club\s*version|version\s*extendida|maxi\s*single)\b|12["”\x27]?\s*mix\b',
+    r"""\b(extended|extended\s*mix|extended\s*version|full\s*length|long\s*version|club\s*version|version\s*extendida|maxi\s*single)\b|12["”']?\s*mix\b""",
   );
   static final RegExp _remixRegex = RegExp(
     r'\b(remix|rmx|club\s*mix|dance\s*mix|dub\s*mix|rework|mashup|bootleg|flip|vip\s*mix)\b|[\(\[\-–—]\s*mix\b',
@@ -407,6 +419,193 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final min = totalSeconds ~/ 60;
     final sec = (totalSeconds % 60).toString().padLeft(2, '0');
     return '$min:$sec';
+  }
+
+  void _notifyOnlineNotDownloaded(String title) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Descarga "$title" primero para añadirla a la cola'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _showOnlineTrackContextMenu({
+    required Offset globalPosition,
+    required OnlineTrack track,
+  }) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+
+    final action = await showMenu<String>(
+      context: context,
+      color: const Color(0xFF282828),
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(40, 40),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(
+          value: 'add_to_queue',
+          child: Row(
+            children: [
+              Icon(Icons.add_to_queue, size: 18, color: Colors.grey),
+              SizedBox(width: 10),
+              Text('Añadir a la cola', style: TextStyle(color: Colors.grey)),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'go_to_queue',
+          child: Row(
+            children: [
+              Icon(Icons.queue_music, size: 18, color: Colors.white),
+              SizedBox(width: 10),
+              Text('Ir a la cola'),
+            ],
+          ),
+        ),
+        PopupMenuDivider(height: 8),
+        PopupMenuItem(
+          value: 'add_to_playlist',
+          child: Row(
+            children: [
+              Icon(Icons.playlist_add, size: 18, color: Colors.white),
+              SizedBox(width: 10),
+              Text('Añadir a una playlist...'),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'download',
+          child: Row(
+            children: [
+              Icon(Icons.download, size: 18, color: Color(0xFF1DB954)),
+              SizedBox(width: 10),
+              Text('Descargar ahora'),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (!mounted || action == null) return;
+
+    if (action == 'add_to_queue') {
+      _notifyOnlineNotDownloaded(track.title);
+    } else if (action == 'go_to_queue') {
+      await showQueueView(context);
+    } else if (action == 'add_to_playlist') {
+      await widget.onAddOnlineTrackToPlaylist(track);
+    } else if (action == 'download') {
+      await widget.onDownloadOnlineTrack(track);
+    }
+  }
+
+  Future<void> _showOnlinePlaylistContextMenu({
+    required Offset globalPosition,
+    required OnlinePlaylist playlist,
+  }) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final target = OnlineCollectionTarget(
+      type: OnlineCollectionType.playlist,
+      id: playlist.id,
+      title: playlist.title,
+      subtitle: '${playlist.creator} • ${playlist.trackCount} canciones',
+      imageUrl: playlist.coverUrl,
+    );
+
+    final action = await showMenu<String>(
+      context: context,
+      color: const Color(0xFF282828),
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(40, 40),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        const PopupMenuItem(
+          value: 'open',
+          child: Row(
+            children: [
+              Icon(Icons.open_in_new, size: 18, color: Colors.white),
+              SizedBox(width: 10),
+              Text('Ver canciones'),
+            ],
+          ),
+        ),
+        if (widget.onImportOnlineCollectionByTarget != null)
+          const PopupMenuItem(
+            value: 'save_playlist',
+            child: Row(
+              children: [
+                Icon(Icons.playlist_add_check, size: 18, color: Color(0xFF1DB954)),
+                SizedBox(width: 10),
+                Text('Guardar como Playlist'),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    if (!mounted || action == null) return;
+
+    if (action == 'open') {
+      widget.onOpenOnlineCollection(target);
+    } else if (action == 'save_playlist' && widget.onImportOnlineCollectionByTarget != null) {
+      await widget.onImportOnlineCollectionByTarget!(target);
+    }
+  }
+
+  Widget _wrapSwipeToQueue({
+    required Widget child,
+    required String swipeKey,
+    required bool isLocal,
+    required VoidCallback onSwipeQueue,
+  }) {
+    if (!Platform.isAndroid) return child;
+
+    return Dismissible(
+      key: ValueKey(swipeKey),
+      direction: DismissDirection.startToEnd,
+      dismissThresholds: const {
+        DismissDirection.startToEnd: 0.22,
+      },
+      movementDuration: const Duration(milliseconds: 200),
+      background: Container(
+        decoration: BoxDecoration(
+          color: isLocal ? const Color(0xFF1DB954) : const Color(0xFF3A3A3A),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.queue_music,
+              color: isLocal ? Colors.black : Colors.white70,
+              size: 24,
+            ),
+            const SizedBox(width: 10),
+            Text(
+              isLocal ? 'Añadir a la cola' : 'No descargada',
+              style: TextStyle(
+                color: isLocal ? Colors.black : Colors.white70,
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
+      confirmDismiss: (_) async {
+        onSwipeQueue();
+        return false;
+      },
+      child: child,
+    );
   }
 
   Widget _buildFilterChip({
@@ -716,6 +915,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
   Widget _buildLocalSongTile({
     required Song song,
+    required int index,
     required List<Song> queue,
     required DownloaderService downloader,
     required bool isCurrent,
@@ -724,107 +924,142 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final isLocal = _isSongLocal(song);
     final isDownloading = song.status == 'DOWNLOADING';
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () {
-        if (isLocal) {
-          widget.onPlayLocalSong(song, queue);
-        } else if (!isDownloading) {
-          downloader.downloadSingleSong(song);
-        }
+    final tile = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: (details) {
+        widget.onShowSongContextMenu(
+          globalPosition: details.globalPosition,
+          song: song,
+        );
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isCurrent
-              ? const Color(0xFF1DB954).withValues(alpha: 0.1)
-              : const Color(0xFF181818),
-          borderRadius: BorderRadius.circular(8),
-          border: isCurrent ? Border.all(color: const Color(0xFF1DB954), width: 1.2) : null,
-        ),
-        child: Row(
-          children: [
-            SongCoverWidget(song: song, size: 42, borderRadius: 5),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    song.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
+      onLongPressStart: (details) {
+        widget.onShowSongContextMenu(
+          globalPosition: details.globalPosition,
+          song: song,
+        );
+      },
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          if (isLocal) {
+            widget.onPlayLocalSong(song, queue);
+          } else if (!isDownloading) {
+            downloader.downloadSingleSong(song);
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: isCurrent
+                ? const Color(0xFF1DB954).withValues(alpha: 0.1)
+                : const Color(0xFF181818),
+            borderRadius: BorderRadius.circular(8),
+            border: isCurrent ? Border.all(color: const Color(0xFF1DB954), width: 1.2) : null,
+          ),
+          child: Row(
+            children: [
+              SongCoverWidget(song: song, size: 42, borderRadius: 5),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      _buildVersionTag(song.title, song.album),
-                      Expanded(
-                        child: Text(
-                          '${song.artist}${song.album != 'Desconocido' && song.album != 'Spotify Import' ? ' • ${song.album}' : ''}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.grey, fontSize: 12),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        _buildVersionTag(song.title, song.album),
+                        Expanded(
+                          child: Text(
+                            '${song.artist}${song.album != 'Desconocido' && song.album != 'Spotify Import' ? ' • ${song.album}' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.grey, fontSize: 12),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            ListenableBuilder(
-              listenable: downloader,
-              builder: (context, _) {
-                final progress = downloader.getProgress(song.id);
-                if (isDownloading || progress > 0) {
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          value: progress > 0.05 ? progress : null,
-                          strokeWidth: 2,
-                          color: const Color(0xFF1DB954),
+              const SizedBox(width: 8),
+              ListenableBuilder(
+                listenable: downloader,
+                builder: (context, _) {
+                  final progress = downloader.getProgress(song.id);
+                  if (isDownloading || progress > 0) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            value: progress > 0.05 ? progress : null,
+                            strokeWidth: 2,
+                            color: const Color(0xFF1DB954),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: () => downloader.cancelSongDownload(song.id),
-                        child: const Icon(Icons.close, size: 16, color: Colors.redAccent),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => downloader.cancelSongDownload(song.id),
+                          child: const Icon(Icons.close, size: 16, color: Colors.redAccent),
+                        ),
+                      ],
+                    );
+                  }
+                  return Icon(
+                    isCurrent
+                        ? (isPlaying ? Icons.equalizer : Icons.pause)
+                        : (isLocal ? Icons.check_circle : Icons.cloud_download_outlined),
+                    size: 18,
+                    color: isLocal ? const Color(0xFF1DB954) : Colors.amber,
                   );
-                }
-                return Icon(
-                  isCurrent
-                      ? (isPlaying ? Icons.equalizer : Icons.pause)
-                      : (isLocal ? Icons.check_circle : Icons.cloud_download_outlined),
-                  size: 18,
-                  color: isLocal ? const Color(0xFF1DB954) : Colors.amber,
-                );
-              },
-            ),
-            const SizedBox(width: 10),
-            Text(
-              _formatSeconds(song.durationSeconds),
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-          ],
+                },
+              ),
+              const SizedBox(width: 10),
+              Text(
+                _formatSeconds(song.durationSeconds),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              GestureDetector(
+                onTapDown: (details) {
+                  widget.onShowSongContextMenu(
+                    globalPosition: details.globalPosition,
+                    song: song,
+                  );
+                },
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 6, top: 4, bottom: 4, right: 2),
+                  child: Icon(Icons.more_vert, size: 18, color: Colors.grey),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+
+    return _wrapSwipeToQueue(
+      swipeKey: 'search_local_song_${song.id}_$index',
+      isLocal: isLocal,
+      onSwipeQueue: () => widget.onAddSongToQueue(song, isLocal: isLocal),
+      child: tile,
     );
   }
 
   Widget _buildOnlineTrackTile({
     required OnlineTrack track,
+    required int index,
     required Song? matched,
     required DownloaderService downloader,
     required String? currentSongId,
@@ -833,119 +1068,152 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final isDownloading = matched != null && matched.status == 'DOWNLOADING';
     final isCurrent = matched != null && matched.id == currentSongId;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () {
-        if (isLocal) {
-          widget.onPlayLocalSong(matched, [matched]);
-        } else if (!isDownloading) {
-          widget.onDownloadOnlineTrack(track);
-        }
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isCurrent
-              ? const Color(0xFF1DB954).withValues(alpha: 0.1)
-              : const Color(0xFF181818),
-          borderRadius: BorderRadius.circular(8),
-          border: isCurrent ? Border.all(color: const Color(0xFF1DB954), width: 1.2) : null,
-        ),
-        child: Row(
-          children: [
-            SongCoverWidget(coverUrl: track.coverUrl, size: 42, borderRadius: 5),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
+    void openMenu(Offset globalPos) {
+      if (matched != null) {
+        widget.onShowSongContextMenu(globalPosition: globalPos, song: matched);
+      } else {
+        _showOnlineTrackContextMenu(globalPosition: globalPos, track: track);
+      }
+    }
+
+    final tile = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: (details) => openMenu(details.globalPosition),
+      onLongPressStart: (details) => openMenu(details.globalPosition),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          if (isLocal) {
+            widget.onPlayLocalSong(matched, [matched]);
+          } else if (!isDownloading) {
+            widget.onDownloadOnlineTrack(track);
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: isCurrent
+                ? const Color(0xFF1DB954).withValues(alpha: 0.1)
+                : const Color(0xFF181818),
+            borderRadius: BorderRadius.circular(8),
+            border: isCurrent ? Border.all(color: const Color(0xFF1DB954), width: 1.2) : null,
+          ),
+          child: Row(
+            children: [
+              SongCoverWidget(coverUrl: track.coverUrl, size: 42, borderRadius: 5),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      _buildVersionTag(track.title, track.album),
-                      Expanded(
-                        child: Text(
-                          '${track.artist} • ${track.album}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.grey, fontSize: 12),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        _buildVersionTag(track.title, track.album),
+                        Expanded(
+                          child: Text(
+                            '${track.artist} • ${track.album}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.grey, fontSize: 12),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              _formatSeconds(track.durationSeconds),
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-            const SizedBox(width: 6),
-            IconButton(
-              tooltip: 'Añadir a una playlist',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.playlist_add, size: 20, color: Colors.white70),
-              onPressed: () => widget.onAddOnlineTrackToPlaylist(track),
-            ),
-            ListenableBuilder(
-              listenable: downloader,
-              builder: (context, _) {
-                final progress = matched != null ? downloader.getProgress(matched.id) : 0.0;
-                if (isDownloading || progress > 0) {
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          value: progress > 0.05 ? progress : null,
-                          strokeWidth: 2,
-                          color: const Color(0xFF1DB954),
+              const SizedBox(width: 6),
+              Text(
+                _formatSeconds(track.durationSeconds),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Añadir a una playlist',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.playlist_add, size: 20, color: Colors.white70),
+                onPressed: () => widget.onAddOnlineTrackToPlaylist(track),
+              ),
+              ListenableBuilder(
+                listenable: downloader,
+                builder: (context, _) {
+                  final progress = matched != null ? downloader.getProgress(matched.id) : 0.0;
+                  if (isDownloading || progress > 0) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            value: progress > 0.05 ? progress : null,
+                            strokeWidth: 2,
+                            color: const Color(0xFF1DB954),
+                          ),
                         ),
-                      ),
-                      if (matched != null)
-                        IconButton(
-                          tooltip: 'Cancelar descarga',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.close, size: 16, color: Colors.redAccent),
-                          onPressed: () => downloader.cancelSongDownload(matched.id),
-                        ),
-                    ],
-                  );
-                }
+                        if (matched != null)
+                          IconButton(
+                            tooltip: 'Cancelar descarga',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close, size: 16, color: Colors.redAccent),
+                            onPressed: () => downloader.cancelSongDownload(matched.id),
+                          ),
+                      ],
+                    );
+                  }
 
-                if (isLocal) {
+                  if (isLocal) {
+                    return IconButton(
+                      tooltip: 'Reproducir (en dispositivo)',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.play_circle_fill, color: Color(0xFF1DB954), size: 22),
+                      onPressed: () => widget.onPlayLocalSong(matched, [matched]),
+                    );
+                  }
+
                   return IconButton(
-                    tooltip: 'Reproducir (en dispositivo)',
+                    tooltip: 'Descargar canción',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.play_circle_fill, color: Color(0xFF1DB954), size: 22),
-                    onPressed: () => widget.onPlayLocalSong(matched, [matched]),
+                    icon: const Icon(Icons.download, color: Color(0xFF1DB954), size: 20),
+                    onPressed: () => widget.onDownloadOnlineTrack(track),
                   );
-                }
-
-                return IconButton(
-                  tooltip: 'Descargar canción',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.download, color: Color(0xFF1DB954), size: 20),
-                  onPressed: () => widget.onDownloadOnlineTrack(track),
-                );
-              },
-            ),
-          ],
+                },
+              ),
+              GestureDetector(
+                onTapDown: (details) => openMenu(details.globalPosition),
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 2, top: 4, bottom: 4, right: 2),
+                  child: Icon(Icons.more_vert, size: 18, color: Colors.grey),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+
+    return _wrapSwipeToQueue(
+      swipeKey: 'search_online_song_${track.id}_$index',
+      isLocal: isLocal,
+      onSwipeQueue: () {
+        if (matched != null) {
+          widget.onAddSongToQueue(matched, isLocal: isLocal);
+        } else {
+          _notifyOnlineNotDownloaded(track.title);
+        }
+      },
+      child: tile,
     );
   }
 
@@ -1070,6 +1338,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
     final int songPreviewCap = _categoryFilter == SearchCategoryFilter.songs ? 50 : 6;
     final bool anyOnlineLoading = _isLoadingOnline || _isLoadingVariant;
+    final previewLocalSongs = localSongs.take(songPreviewCap).toList();
+    final previewOnlineTracks = onlineTracks.take(songPreviewCap).toList();
 
     return Container(
       color: const Color(0xFF121212),
@@ -1155,7 +1425,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                             ),
                           ),
 
-                        if (showSongs && localSongs.isNotEmpty) ...[
+                        if (showSongs && previewLocalSongs.isNotEmpty) ...[
                           _buildSectionTitle(
                             'Canciones',
                             onShowAll: (_categoryFilter == SearchCategoryFilter.all &&
@@ -1165,18 +1435,18 @@ class _SearchViewState extends ConsumerState<SearchView> {
                                     )
                                 : null,
                           ),
-                          ...localSongs.take(songPreviewCap).map(
-                                (song) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 6),
-                                  child: _buildLocalSongTile(
-                                    song: song,
-                                    queue: localSongs,
-                                    downloader: downloader,
-                                    isCurrent: audioService.currentSong?.id == song.id,
-                                    isPlaying: audioService.isPlaying,
-                                  ),
-                                ),
+                          for (int i = 0; i < previewLocalSongs.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _buildLocalSongTile(
+                                song: previewLocalSongs[i],
+                                index: i,
+                                queue: localSongs,
+                                downloader: downloader,
+                                isCurrent: audioService.currentSong?.id == previewLocalSongs[i].id,
+                                isPlaying: audioService.isPlaying,
                               ),
+                            ),
                         ],
 
                         if (showPlaylists && localPlaylists.isNotEmpty) ...[
@@ -1190,6 +1460,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
                               return _SearchMediaCard(
                                 width: cardWidth,
                                 onTap: () => widget.onOpenLocalPlaylist(pl),
+                                onContextMenu: (pos) => widget.onShowPlaylistContextMenu(
+                                  globalPosition: pos,
+                                  playlist: pl,
+                                ),
                                 cover: PlaylistCoverWidget(
                                   customCoverPath: pl.customCoverPath,
                                   songs: plSongs,
@@ -1314,7 +1588,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                             ),
                           ),
 
-                        if (showSongs && onlineTracks.isNotEmpty) ...[
+                        if (showSongs && previewOnlineTracks.isNotEmpty) ...[
                           _buildSectionTitle(
                             'Canciones online',
                             onShowAll: (_categoryFilter == SearchCategoryFilter.all &&
@@ -1324,17 +1598,17 @@ class _SearchViewState extends ConsumerState<SearchView> {
                                     )
                                 : null,
                           ),
-                          ...onlineTracks.take(songPreviewCap).map(
-                                (track) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 6),
-                                  child: _buildOnlineTrackTile(
-                                    track: track,
-                                    matched: onlineMatchMap[track.id],
-                                    downloader: downloader,
-                                    currentSongId: audioService.currentSong?.id,
-                                  ),
-                                ),
+                          for (int i = 0; i < previewOnlineTracks.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _buildOnlineTrackTile(
+                                track: previewOnlineTracks[i],
+                                index: i,
+                                matched: onlineMatchMap[previewOnlineTracks[i].id],
+                                downloader: downloader,
+                                currentSongId: audioService.currentSong?.id,
                               ),
+                            ),
                         ],
 
                         if (showArtists && _onlineResults.artists.isNotEmpty) ...[
@@ -1417,6 +1691,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
                                     imageUrl: pl.coverUrl,
                                   ),
                                 ),
+                                onContextMenu: (pos) => _showOnlinePlaylistContextMenu(
+                                  globalPosition: pos,
+                                  playlist: pl,
+                                ),
                                 cover: SongCoverWidget(
                                   coverUrl: pl.coverUrl,
                                   size: cardWidth - 20,
@@ -1451,6 +1729,9 @@ class OnlineCollectionDetailView extends ConsumerStatefulWidget {
   final Future<void> Function(OnlineCollectionTarget target, List<OnlineTrack> tracks)
       onImportCollectionAsPlaylist;
   final Future<void> Function(List<OnlineTrack> tracks) onDownloadAllTracks;
+  final void Function(Song song, {required bool isLocal}) onAddSongToQueue;
+  final Future<void> Function({required Offset globalPosition, required Song song})
+      onShowSongContextMenu;
 
   const OnlineCollectionDetailView({
     super.key,
@@ -1463,6 +1744,8 @@ class OnlineCollectionDetailView extends ConsumerStatefulWidget {
     required this.onAddOnlineTrackToPlaylist,
     required this.onImportCollectionAsPlaylist,
     required this.onDownloadAllTracks,
+    required this.onAddSongToQueue,
+    required this.onShowSongContextMenu,
   });
 
   @override
@@ -1550,6 +1833,89 @@ class _OnlineCollectionDetailViewState
     final hours = totalMin ~/ 60;
     final mins = totalMin % 60;
     return hours > 0 ? '$hours h $mins min' : '$mins min';
+  }
+
+  void _notifyOnlineNotDownloaded(String title) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Descarga "$title" primero para añadirla a la cola'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _showOnlineTrackContextMenu({
+    required Offset globalPosition,
+    required OnlineTrack track,
+  }) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+
+    final action = await showMenu<String>(
+      context: context,
+      color: const Color(0xFF282828),
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(40, 40),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(
+          value: 'add_to_queue',
+          child: Row(
+            children: [
+              Icon(Icons.add_to_queue, size: 18, color: Colors.grey),
+              SizedBox(width: 10),
+              Text('Añadir a la cola', style: TextStyle(color: Colors.grey)),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'go_to_queue',
+          child: Row(
+            children: [
+              Icon(Icons.queue_music, size: 18, color: Colors.white),
+              SizedBox(width: 10),
+              Text('Ir a la cola'),
+            ],
+          ),
+        ),
+        PopupMenuDivider(height: 8),
+        PopupMenuItem(
+          value: 'add_to_playlist',
+          child: Row(
+            children: [
+              Icon(Icons.playlist_add, size: 18, color: Colors.white),
+              SizedBox(width: 10),
+              Text('Añadir a una playlist...'),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'download',
+          child: Row(
+            children: [
+              Icon(Icons.download, size: 18, color: Color(0xFF1DB954)),
+              SizedBox(width: 10),
+              Text('Descargar ahora'),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (!mounted || action == null) return;
+
+    if (action == 'add_to_queue') {
+      _notifyOnlineNotDownloaded(track.title);
+    } else if (action == 'go_to_queue') {
+      await showQueueView(context);
+    } else if (action == 'add_to_playlist') {
+      await widget.onAddOnlineTrackToPlaylist(track);
+    } else if (action == 'download') {
+      await widget.onDownloadOnlineTrack(track);
+    }
   }
 
   String get _badgeLabel {
@@ -1755,141 +2121,222 @@ class _OnlineCollectionDetailViewState
                               final isCurrent = matched != null &&
                                   matched.id == audioService.currentSong?.id;
 
-                              return InkWell(
-                                onTap: () {
-                                  if (isLocal) {
-                                    widget.onPlayLocalSong(matched, [matched]);
-                                  } else if (!isDownloading) {
-                                    widget.onDownloadOnlineTrack(track);
-                                  }
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 28,
-                                        child: Text(
-                                          '${index + 1}',
-                                          style: const TextStyle(
-                                            color: Colors.grey,
-                                            fontSize: 13,
+                              void openMenu(Offset globalPos) {
+                                if (matched != null) {
+                                  widget.onShowSongContextMenu(
+                                    globalPosition: globalPos,
+                                    song: matched,
+                                  );
+                                } else {
+                                  _showOnlineTrackContextMenu(
+                                    globalPosition: globalPos,
+                                    track: track,
+                                  );
+                                }
+                              }
+
+                              final row = GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onSecondaryTapDown: (details) => openMenu(details.globalPosition),
+                                onLongPressStart: (details) => openMenu(details.globalPosition),
+                                child: InkWell(
+                                  onTap: () {
+                                    if (isLocal) {
+                                      widget.onPlayLocalSong(matched, [matched]);
+                                    } else if (!isDownloading) {
+                                      widget.onDownloadOnlineTrack(track);
+                                    }
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 28,
+                                          child: Text(
+                                            '${index + 1}',
+                                            style: const TextStyle(
+                                              color: Colors.grey,
+                                              fontSize: 13,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      SongCoverWidget(
-                                        coverUrl: track.coverUrl,
-                                        size: 40,
-                                        borderRadius: 5,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              track.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: isCurrent
-                                                    ? const Color(0xFF1DB954)
-                                                    : Colors.white,
-                                                fontWeight: FontWeight.w500,
-                                                fontSize: 14,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              track.artist,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.grey,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ],
+                                        SongCoverWidget(
+                                          coverUrl: track.coverUrl,
+                                          size: 40,
+                                          borderRadius: 5,
                                         ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        _formatSeconds(track.durationSeconds),
-                                        style: const TextStyle(
-                                          color: Colors.grey,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      IconButton(
-                                        tooltip: 'Añadir a una playlist',
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(
-                                          Icons.playlist_add,
-                                          size: 20,
-                                          color: Colors.white70,
-                                        ),
-                                        onPressed: () =>
-                                            widget.onAddOnlineTrackToPlaylist(track),
-                                      ),
-                                      ListenableBuilder(
-                                        listenable: downloader,
-                                        builder: (context, _) {
-                                          final progress = matched != null
-                                              ? downloader.getProgress(matched.id)
-                                              : 0.0;
-                                          if (isDownloading || progress > 0) {
-                                            return SizedBox(
-                                              width: 24,
-                                              height: 24,
-                                              child: Center(
-                                                child: SizedBox(
-                                                  width: 16,
-                                                  height: 16,
-                                                  child: CircularProgressIndicator(
-                                                    value:
-                                                        progress > 0.05 ? progress : null,
-                                                    strokeWidth: 2,
-                                                    color: const Color(0xFF1DB954),
-                                                  ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                track.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: isCurrent
+                                                      ? const Color(0xFF1DB954)
+                                                      : Colors.white,
+                                                  fontWeight: FontWeight.w500,
+                                                  fontSize: 14,
                                                 ),
                                               ),
-                                            );
-                                          }
-                                          if (isLocal) {
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                track.artist,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.grey,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          _formatSeconds(track.durationSeconds),
+                                          style: const TextStyle(
+                                            color: Colors.grey,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        IconButton(
+                                          tooltip: 'Añadir a una playlist',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(
+                                            Icons.playlist_add,
+                                            size: 20,
+                                            color: Colors.white70,
+                                          ),
+                                          onPressed: () =>
+                                              widget.onAddOnlineTrackToPlaylist(track),
+                                        ),
+                                        ListenableBuilder(
+                                          listenable: downloader,
+                                          builder: (context, _) {
+                                            final progress = matched != null
+                                                ? downloader.getProgress(matched.id)
+                                                : 0.0;
+                                            if (isDownloading || progress > 0) {
+                                              return SizedBox(
+                                                width: 24,
+                                                height: 24,
+                                                child: Center(
+                                                  child: SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(
+                                                      value:
+                                                          progress > 0.05 ? progress : null,
+                                                      strokeWidth: 2,
+                                                      color: const Color(0xFF1DB954),
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                            if (isLocal) {
+                                              return IconButton(
+                                                tooltip: 'Reproducir (en dispositivo)',
+                                                visualDensity: VisualDensity.compact,
+                                                icon: const Icon(
+                                                  Icons.play_circle_fill,
+                                                  color: Color(0xFF1DB954),
+                                                  size: 22,
+                                                ),
+                                                onPressed: () => widget.onPlayLocalSong(
+                                                  matched,
+                                                  [matched],
+                                                ),
+                                              );
+                                            }
                                             return IconButton(
-                                              tooltip: 'Reproducir (en dispositivo)',
+                                              tooltip: 'Descargar canción',
                                               visualDensity: VisualDensity.compact,
                                               icon: const Icon(
-                                                Icons.play_circle_fill,
+                                                Icons.download,
                                                 color: Color(0xFF1DB954),
-                                                size: 22,
+                                                size: 20,
                                               ),
-                                              onPressed: () => widget.onPlayLocalSong(
-                                                matched,
-                                                [matched],
-                                              ),
+                                              onPressed: () =>
+                                                  widget.onDownloadOnlineTrack(track),
                                             );
-                                          }
-                                          return IconButton(
-                                            tooltip: 'Descargar canción',
-                                            visualDensity: VisualDensity.compact,
-                                            icon: const Icon(
-                                              Icons.download,
-                                              color: Color(0xFF1DB954),
-                                              size: 20,
+                                          },
+                                        ),
+                                        GestureDetector(
+                                          onTapDown: (details) => openMenu(details.globalPosition),
+                                          child: const Padding(
+                                            padding: EdgeInsets.only(
+                                              left: 2,
+                                              top: 4,
+                                              bottom: 4,
+                                              right: 2,
                                             ),
-                                            onPressed: () =>
-                                                widget.onDownloadOnlineTrack(track),
-                                          );
-                                        },
+                                            child: Icon(
+                                              Icons.more_vert,
+                                              size: 18,
+                                              color: Colors.grey,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+
+                              if (!Platform.isAndroid) return row;
+
+                              return Dismissible(
+                                key: ValueKey('detail_swipe_${track.id}_$index'),
+                                direction: DismissDirection.startToEnd,
+                                dismissThresholds: const {
+                                  DismissDirection.startToEnd: 0.22,
+                                },
+                                movementDuration: const Duration(milliseconds: 200),
+                                background: Container(
+                                  color: isLocal
+                                      ? const Color(0xFF1DB954)
+                                      : const Color(0xFF3A3A3A),
+                                  alignment: Alignment.centerLeft,
+                                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.queue_music,
+                                        color: isLocal ? Colors.black : Colors.white70,
+                                        size: 24,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        isLocal ? 'Añadir a la cola' : 'No descargada',
+                                        style: TextStyle(
+                                          color: isLocal ? Colors.black : Colors.white70,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
+                                confirmDismiss: (_) async {
+                                  if (matched != null) {
+                                    widget.onAddSongToQueue(matched, isLocal: isLocal);
+                                  } else {
+                                    _notifyOnlineNotDownloaded(track.title);
+                                  }
+                                  return false;
+                                },
+                                child: row,
                               );
                             },
                           ),
@@ -1907,6 +2354,7 @@ class _SearchMediaCard extends StatefulWidget {
   final String subtitle;
   final bool centeredText;
   final VoidCallback onTap;
+  final ValueChanged<Offset>? onContextMenu;
 
   const _SearchMediaCard({
     required this.width,
@@ -1915,6 +2363,7 @@ class _SearchMediaCard extends StatefulWidget {
     required this.subtitle,
     required this.onTap,
     this.centeredText = false,
+    this.onContextMenu,
   });
 
   @override
@@ -1931,7 +2380,14 @@ class _SearchMediaCardState extends State<_SearchMediaCard> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
+        onSecondaryTapDown: widget.onContextMenu == null
+            ? null
+            : (details) => widget.onContextMenu!(details.globalPosition),
+        onLongPressStart: widget.onContextMenu == null
+            ? null
+            : (details) => widget.onContextMenu!(details.globalPosition),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           width: widget.width,
