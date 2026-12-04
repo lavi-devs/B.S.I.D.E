@@ -10,14 +10,14 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../data/database.dart';
+import 'app_settings_service.dart';
 
 class DownloaderService extends ChangeNotifier {
   static const MethodChannel _androidYtDlpChannel = MethodChannel('mi_musica/yt_dlp');
 
-  // Descargas simultáneas: 4 en PC, 3 en Android
-  static int get _maxConcurrentDownloads => Platform.isWindows ? 4 : 3;
-
   final AppDatabase _db;
+  final AppSettingsService _settings;
+
   bool _isBatchDownloading = false;
   bool _cancelBatchRequested = false;
   int _completedCount = 0;
@@ -33,13 +33,15 @@ class DownloaderService extends ChangeNotifier {
   Future<String>? _ytDlpInitFuture;
   Future<void>? _androidUpdateFuture;
 
+  int get _maxConcurrentDownloads => _settings.maxConcurrentDownloads.clamp(1, 6);
+
   bool get isBatchDownloading => _isBatchDownloading;
   int get completedCount => _completedCount;
   int get totalToDownload => _totalToDownload;
 
   double getProgress(String songId) => _songProgress[songId] ?? 0.0;
 
-  DownloaderService(this._db) {
+  DownloaderService(this._db, this._settings) {
     if (Platform.isAndroid) {
       _androidYtDlpChannel.setMethodCallHandler((call) async {
         if (call.method == 'onProgress') {
@@ -52,6 +54,48 @@ class DownloaderService extends ChangeNotifier {
           }
         }
       });
+    }
+  }
+
+  /// Fuerza la actualización manual del motor yt-dlp desde Ajustes
+  Future<String> forceUpdateYtDlp() async {
+    if (Platform.isWindows) {
+      try {
+        final supportDir = await getApplicationSupportDirectory();
+        final exeFile = File(p.join(supportDir.path, 'bin', 'yt-dlp.exe'));
+        if (await exeFile.exists()) {
+          await exeFile.delete();
+        }
+        _ytDlpInitFuture = null;
+        await _ensureYtDlpBinary();
+        _settings.addLog('yt-dlp', 'Motor yt-dlp.exe actualizado correctamente.');
+        return 'Motor yt-dlp actualizado correctamente.';
+      } catch (e) {
+        _settings.addLog('yt-dlp', 'Error actualizando yt-dlp.exe: $e');
+        rethrow;
+      }
+    } else if (Platform.isAndroid) {
+      try {
+        _androidUpdateFuture = null;
+        await _androidYtDlpChannel.invokeMethod('update');
+        _settings.addLog('yt-dlp', 'Motor yt-dlp Android actualizado correctamente.');
+        return 'Motor yt-dlp actualizado correctamente.';
+      } catch (e) {
+        _settings.addLog('yt-dlp', 'Error actualizando yt-dlp Android: $e');
+        rethrow;
+      }
+    }
+    return 'Actualización no necesaria en esta plataforma.';
+  }
+
+  String _windowsFormatSelector() {
+    switch (_settings.downloadQuality) {
+      case DownloadQuality.high:
+        return 'ba[ext=m4a][acodec^=mp4a]/ba[ext=m4a]/ba[acodec^=mp4a]/ba';
+      case DownloadQuality.balanced:
+        return 'ba[ext=m4a][abr<=192]/ba[abr<=192]/ba[ext=m4a]/ba';
+      case DownloadQuality.saver:
+        return 'ba[ext=m4a][abr<=128]/ba[abr<=128]/ba[ext=m4a]/ba';
     }
   }
 
@@ -133,6 +177,7 @@ class DownloaderService extends ChangeNotifier {
         .then((_) {})
         .catchError((e) {
       debugPrint('Error actualizando yt-dlp Android: $e');
+      _settings.addLog('yt-dlp', 'Error actualizando yt-dlp Android: $e');
     });
     return _androidUpdateFuture!;
   }
@@ -219,6 +264,17 @@ class DownloaderService extends ChangeNotifier {
     final pending = songs.where((s) => s.status == 'CLOUD_ONLY').toList();
     if (pending.isEmpty || _isBatchDownloading) return;
 
+    if (Platform.isAndroid && _settings.wifiOnlyDownloads) {
+      final onWifi = await _settings.isWifiConnected();
+      if (!onWifi) {
+        _settings.addLog(
+          'Descargas',
+          'Descarga por lotes bloqueada: opción "Solo descargar por Wi-Fi" activa.',
+        );
+        return;
+      }
+    }
+
     _isBatchDownloading = true;
     _cancelBatchRequested = false;
     _batchTargetIds
@@ -296,6 +352,7 @@ class DownloaderService extends ChangeNotifier {
       return ok == true;
     } on PlatformException catch (e) {
       debugPrint('Error inicial yt-dlp Android: ${e.message}');
+      _settings.addLog('yt-dlp', 'Error inicial ($songTitle): ${e.message ?? e.code}');
       if (_cancelledSongIds.contains(songId) || _cancelBatchRequested) {
         return false;
       }
@@ -316,6 +373,7 @@ class DownloaderService extends ChangeNotifier {
           return retryOk == true;
         } catch (retryErr) {
           debugPrint('Error tras actualizar yt-dlp Android: $retryErr');
+          _settings.addLog('yt-dlp', 'Reintento fallido ($songTitle): $retryErr');
         }
       }
       return false;
@@ -333,6 +391,17 @@ class DownloaderService extends ChangeNotifier {
   }
 
   Future<bool> _executeSingleDownload(Song song) async {
+    if (Platform.isAndroid && _settings.wifiOnlyDownloads) {
+      final onWifi = await _settings.isWifiConnected();
+      if (!onWifi) {
+        _settings.addLog(
+          'Descargas',
+          'No se descargó "${song.title}": solo se permiten descargas por Wi-Fi.',
+        );
+        return false;
+      }
+    }
+
     _cancelledSongIds.remove(song.id);
     _songProgress[song.id] = 0.02;
     notifyListeners();
@@ -355,7 +424,6 @@ class DownloaderService extends ChangeNotifier {
         final allCandidates = List<Video>.from(primaryResults);
         Video? selectedVideo = _selectBestMatch(allCandidates, song.durationSeconds, song.title);
 
-        // Si tenemos duración objetivo y la mejor coincidencia sigue lejos (> 10s), hacer 2ª búsqueda
         if (song.durationSeconds > 0) {
           final bestDur = selectedVideo?.duration?.inSeconds ?? 0;
           final bestDiff = bestDur > 0 ? (bestDur - song.durationSeconds).abs() : 999999;
@@ -394,12 +462,7 @@ class DownloaderService extends ChangeNotifier {
         return false;
       }
 
-      final docsDir = await getApplicationDocumentsDirectory();
-      final downloadDir = Directory(p.join(docsDir.path, 'MiMusicaDownloads'));
-      if (!await downloadDir.exists()) {
-        await downloadDir.create(recursive: true);
-      }
-
+      final downloadDir = await _settings.resolveDownloadDirectory();
       final safeName = '${song.artist} - ${song.title}'
           .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
           .trim();
@@ -416,7 +479,7 @@ class DownloaderService extends ChangeNotifier {
         final args = [
           targetQueryOrUrl,
           '-f',
-          'ba[ext=m4a][acodec^=mp4a]/ba[ext=m4a]/ba[acodec^=mp4a]/ba',
+          _windowsFormatSelector(),
           '-o',
           tempPath,
           '--no-playlist',
@@ -428,6 +491,11 @@ class DownloaderService extends ChangeNotifier {
 
         final process = await Process.start(ytDlpExe, args, runInShell: false);
         _activeProcesses[song.id] = process;
+
+        final stderrBuffer = StringBuffer();
+        process.stderr
+            .map((chunk) => utf8.decode(chunk, allowMalformed: true))
+            .listen(stderrBuffer.write);
 
         final progressRegex = RegExp(r'\[download\]\s+(\d+\.?\d*)%');
         process.stdout
@@ -446,6 +514,13 @@ class DownloaderService extends ChangeNotifier {
         _activeProcesses.remove(song.id);
 
         if (_cancelledSongIds.contains(song.id) || _cancelBatchRequested || exitCode != 0) {
+          if (exitCode != 0 && !_cancelledSongIds.contains(song.id) && !_cancelBatchRequested) {
+            final errMsg = stderrBuffer.toString().trim();
+            _settings.addLog(
+              'yt-dlp',
+              'Fallo al descargar "${song.title}" (código $exitCode)${errMsg.isNotEmpty ? ': $errMsg' : ''}',
+            );
+          }
           if (await tempFile.exists()) await tempFile.delete();
           await _db.updateSongDownloadStatus(songId: song.id, status: 'CLOUD_ONLY');
           return false;
@@ -465,14 +540,13 @@ class DownloaderService extends ChangeNotifier {
         }
       }
 
-      // Descartar archivos vacíos o corruptos (< 10 KB)
       if (!await tempFile.exists() || await tempFile.length() < 10240) {
+        _settings.addLog('Descargas', 'Archivo vacío o corrupto al descargar "${song.title}".');
         if (await tempFile.exists()) await tempFile.delete();
         await _db.updateSongDownloadStatus(songId: song.id, status: 'CLOUD_ONLY');
         return false;
       }
 
-      // Asignar la extensión real con sufijo único para no sobrescribir otras versiones
       final realExt = await _detectAudioExtension(tempFile);
       final finalPath = p.join(downloadDir.path, '$safeName [$shortId]$realExt');
 
@@ -495,6 +569,7 @@ class DownloaderService extends ChangeNotifier {
       return true;
     } catch (e) {
       debugPrint('Error en downloadSingleSong (${song.title}): $e');
+      _settings.addLog('Descargas', 'Error descargando "${song.title}": $e');
       if (tempFile != null && await tempFile.exists()) {
         try {
           await tempFile.delete();

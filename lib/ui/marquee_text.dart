@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../state/providers.dart';
 
-class MarqueeText extends StatefulWidget {
+class MarqueeText extends ConsumerStatefulWidget {
   final String text;
   final TextStyle style;
   final double gap;
@@ -17,10 +19,10 @@ class MarqueeText extends StatefulWidget {
   });
 
   @override
-  State<MarqueeText> createState() => _MarqueeTextState();
+  ConsumerState<MarqueeText> createState() => _MarqueeTextState();
 }
 
-class _MarqueeTextState extends State<MarqueeText> {
+class _MarqueeTextState extends ConsumerState<MarqueeText> {
   final ScrollController _scrollController = ScrollController();
   int _loopToken = 0;
   double _lastScrollDistance = 0.0;
@@ -29,11 +31,15 @@ class _MarqueeTextState extends State<MarqueeText> {
   void didUpdateWidget(covariant MarqueeText oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text || oldWidget.style != widget.style) {
-      _loopToken++;
-      _lastScrollDistance = 0.0;
-      if (_scrollController.hasClients) {
-        _scrollController.jumpTo(0.0);
-      }
+      _stopLoop();
+    }
+  }
+
+  void _stopLoop() {
+    _loopToken++;
+    _lastScrollDistance = 0.0;
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0.0);
     }
   }
 
@@ -81,13 +87,15 @@ class _MarqueeTextState extends State<MarqueeText> {
 
   @override
   Widget build(BuildContext context) {
-    final textDirection = Directionality.of(context);
-    final textScaler = MediaQuery.textScalerOf(context);
+    final settings = ref.watch(appSettingsProvider);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth;
-        if (!maxWidth.isFinite || maxWidth <= 0) {
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        if (!settings.enableMarquee) {
+          if (_lastScrollDistance != 0.0) {
+            _stopLoop();
+          }
           return Text(
             widget.text,
             maxLines: 1,
@@ -96,66 +104,82 @@ class _MarqueeTextState extends State<MarqueeText> {
           );
         }
 
-        final painter = TextPainter(
-          text: TextSpan(text: widget.text, style: widget.style),
-          maxLines: 1,
-          textDirection: textDirection,
-          textScaler: textScaler,
-        )..layout();
+        final textDirection = Directionality.of(context);
+        final textScaler = MediaQuery.textScalerOf(context);
 
-        final textWidth = painter.width;
-        if (textWidth <= maxWidth) {
-          if (_lastScrollDistance != 0.0) {
-            _loopToken++;
-            _lastScrollDistance = 0.0;
-          }
-          return SizedBox(
-            width: maxWidth,
-            child: Text(
-              widget.text,
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final maxWidth = constraints.maxWidth;
+            if (!maxWidth.isFinite || maxWidth <= 0) {
+              return Text(
+                widget.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: widget.style,
+              );
+            }
+
+            final painter = TextPainter(
+              text: TextSpan(text: widget.text, style: widget.style),
               maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.clip,
-              style: widget.style,
-            ),
-          );
-        }
+              textDirection: textDirection,
+              textScaler: textScaler,
+            )..layout();
 
-        final scrollDistance = textWidth + widget.gap;
-        _ensureLoopRunning(scrollDistance);
+            final textWidth = painter.width;
+            if (textWidth <= maxWidth) {
+              if (_lastScrollDistance != 0.0) {
+                _stopLoop();
+              }
+              return SizedBox(
+                width: maxWidth,
+                child: Text(
+                  widget.text,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.clip,
+                  style: widget.style,
+                ),
+              );
+            }
 
-        return SizedBox(
-          width: maxWidth,
-          child: ShaderMask(
-            shaderCallback: (rect) {
-              return const LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Colors.transparent,
-                  Colors.white,
-                  Colors.white,
-                  Colors.transparent,
-                ],
-                stops: [0.0, 0.03, 0.92, 1.0],
-              ).createShader(rect);
-            },
-            blendMode: BlendMode.dstIn,
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              scrollDirection: Axis.horizontal,
-              physics: const NeverScrollableScrollPhysics(),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
-                  SizedBox(width: widget.gap),
-                  Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
-                  SizedBox(width: widget.gap),
-                ],
+            final scrollDistance = textWidth + widget.gap;
+            _ensureLoopRunning(scrollDistance);
+
+            return SizedBox(
+              width: maxWidth,
+              child: ShaderMask(
+                shaderCallback: (rect) {
+                  return const LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.transparent,
+                      Colors.white,
+                      Colors.white,
+                      Colors.transparent,
+                    ],
+                    stops: [0.0, 0.03, 0.92, 1.0],
+                  ).createShader(rect);
+                },
+                blendMode: BlendMode.dstIn,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
+                      SizedBox(width: widget.gap),
+                      Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
+                      SizedBox(width: widget.gap),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
