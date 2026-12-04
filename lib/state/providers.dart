@@ -8,6 +8,7 @@ import '../services/metadata_service.dart';
 import '../services/online_search_service.dart';
 import '../services/playlist_importer_service.dart';
 import '../services/downloader_service.dart';
+import '../services/sleep_timer_service.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
@@ -75,6 +76,13 @@ final playlistSongsMapStreamProvider = StreamProvider<PlaylistSongsMap>((ref) {
 final audioPlayerProvider = Provider<AudioPlayerService>((ref) {
   final db = ref.watch(databaseProvider);
   final service = AudioPlayerService(db);
+  ref.onDispose(() => service.dispose());
+  return service;
+});
+
+final sleepTimerProvider = Provider<SleepTimerService>((ref) {
+  final audioService = ref.watch(audioPlayerProvider);
+  final service = SleepTimerService(audioService);
   ref.onDispose(() => service.dispose());
   return service;
 });
