@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/app_localizations.dart';
 import '../state/providers.dart';
 
 Future<void> showQueueView(BuildContext context) async {
   final isWide = MediaQuery.of(context).size.width >= 850;
 
   if (isWide) {
-    // Panel lateral derecho en PC
     await showGeneralDialog(
       context: context,
       barrierDismissible: true,
-      barrierLabel: 'Cerrar cola',
+      barrierLabel: 'Queue',
       barrierColor: Colors.black54,
       transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (ctx, _, _) {
@@ -19,10 +19,10 @@ Future<void> showQueueView(BuildContext context) async {
           child: Material(
             color: const Color(0xFF181818),
             elevation: 16,
-            child: SizedBox(
+            child: const SizedBox(
               width: 390,
               height: double.infinity,
-              child: const _QueuePanelContent(isSideSheet: true),
+              child: _QueuePanelContent(isSideSheet: true),
             ),
           ),
         );
@@ -36,7 +36,6 @@ Future<void> showQueueView(BuildContext context) async {
       },
     );
   } else {
-    // Hoja inferior deslizable en Android / pantallas estrechas
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -71,10 +70,13 @@ class _QueuePanelContent extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
+    final settings = ref.watch(appSettingsProvider);
+    final accent = Theme.of(context).colorScheme.primary;
 
     return ListenableBuilder(
-      listenable: audioService,
+      listenable: Listenable.merge([audioService, settings]),
       builder: (context, _) {
+        final lang = settings.language;
         final current = audioService.currentSong;
         final priority = audioService.priorityQueue;
         final upNext = audioService.upNextQueue;
@@ -99,16 +101,16 @@ class _QueuePanelContent extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(18, 12, 10, 10),
                 child: Row(
                   children: [
-                    const Icon(Icons.queue_music, color: Color(0xFF1DB954), size: 22),
+                    Icon(Icons.queue_music, color: accent, size: 22),
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Cola de reproducción',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        AppStrings.t(lang, 'play_queue'),
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Cerrar',
+                      tooltip: AppStrings.t(lang, 'close'),
                       icon: const Icon(Icons.close, color: Colors.grey),
                       onPressed: () => Navigator.pop(context),
                     ),
@@ -121,10 +123,9 @@ class _QueuePanelContent extends ConsumerWidget {
                   controller: scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   children: [
-                    // 1. Reproduciendo ahora
-                    const Text(
-                      'REPRODUCIENDO AHORA',
-                      style: TextStyle(
+                    Text(
+                      AppStrings.t(lang, 'now_playing_upper'),
+                      style: const TextStyle(
                         color: Colors.grey,
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
@@ -133,11 +134,11 @@ class _QueuePanelContent extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     if (current == null)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Text(
-                          'No hay ninguna canción en reproducción.',
-                          style: TextStyle(color: Colors.grey, fontSize: 13),
+                          AppStrings.t(lang, 'no_song_playing'),
+                          style: const TextStyle(color: Colors.grey, fontSize: 13),
                         ),
                       )
                     else
@@ -150,14 +151,14 @@ class _QueuePanelContent extends ConsumerWidget {
                           dense: true,
                           leading: Icon(
                             audioService.isPlaying ? Icons.equalizer : Icons.music_note,
-                            color: const Color(0xFF1DB954),
+                            color: accent,
                           ),
                           title: Text(
                             current.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFF1DB954),
+                            style: TextStyle(
+                              color: accent,
                               fontWeight: FontWeight.bold,
                               fontSize: 14,
                             ),
@@ -170,15 +171,12 @@ class _QueuePanelContent extends ConsumerWidget {
                           ),
                         ),
                       ),
-
                     const SizedBox(height: 20),
-
-                    // 2. Próximas en la cola (añadidas manualmente)
                     Row(
                       children: [
                         Expanded(
                           child: Text(
-                            'PRÓXIMAS EN LA COLA (${priority.length})',
+                            '${AppStrings.t(lang, 'next_in_queue_upper')} (${priority.length})',
                             style: const TextStyle(
                               color: Colors.grey,
                               fontSize: 11,
@@ -190,19 +188,19 @@ class _QueuePanelContent extends ConsumerWidget {
                         if (priority.isNotEmpty)
                           TextButton(
                             onPressed: () => audioService.clearPriorityQueue(),
-                            child: const Text(
-                              'Vaciar cola',
-                              style: TextStyle(color: Color(0xFF1DB954), fontSize: 12),
+                            child: Text(
+                              AppStrings.t(lang, 'clear_queue'),
+                              style: TextStyle(color: accent, fontSize: 12),
                             ),
                           ),
                       ],
                     ),
                     if (priority.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                         child: Text(
-                          'Sin canciones añadidas a la cola.\nAñade canciones desde el menú o deslizando a la derecha en Android.',
-                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                          AppStrings.t(lang, 'empty_priority_queue'),
+                          style: const TextStyle(color: Colors.grey, fontSize: 12),
                         ),
                       )
                     else
@@ -238,7 +236,7 @@ class _QueuePanelContent extends ConsumerWidget {
                               style: const TextStyle(color: Colors.grey, fontSize: 11),
                             ),
                             trailing: IconButton(
-                              tooltip: 'Quitar de la cola',
+                              tooltip: AppStrings.t(lang, 'remove_from_queue'),
                               icon: const Icon(Icons.close, size: 18, color: Colors.grey),
                               onPressed: () => audioService.removeFromPriorityQueue(idx),
                             ),
@@ -246,12 +244,9 @@ class _QueuePanelContent extends ConsumerWidget {
                           );
                         },
                       ),
-
                     const SizedBox(height: 20),
-
-                    // 3. Siguiente en la lista actual
                     Text(
-                      'SIGUIENTE EN LA LISTA (${upNext.length})',
+                      '${AppStrings.t(lang, 'next_in_list_upper')} (${upNext.length})',
                       style: const TextStyle(
                         color: Colors.grey,
                         fontSize: 11,
@@ -261,11 +256,11 @@ class _QueuePanelContent extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     if (upNext.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                         child: Text(
-                          'No hay más canciones pendientes en la lista actual.',
-                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                          AppStrings.t(lang, 'no_more_in_list'),
+                          style: const TextStyle(color: Colors.grey, fontSize: 12),
                         ),
                       )
                     else
@@ -295,7 +290,7 @@ class _QueuePanelContent extends ConsumerWidget {
                             style: const TextStyle(color: Colors.grey, fontSize: 11),
                           ),
                           trailing: IconButton(
-                            tooltip: 'Omitir de siguientes',
+                            tooltip: AppStrings.t(lang, 'skip_from_upnext'),
                             icon: const Icon(Icons.remove_circle_outline,
                                 size: 17, color: Colors.grey),
                             onPressed: () => audioService.removeFromUpNext(idx),

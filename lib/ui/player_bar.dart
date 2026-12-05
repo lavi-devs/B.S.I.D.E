@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import '../data/database.dart';
+import '../services/app_localizations.dart';
 import '../state/providers.dart';
 import 'cover_widgets.dart';
 import 'marquee_text.dart';
@@ -32,6 +33,7 @@ class PlayerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
+    final settings = ref.watch(appSettingsProvider);
     final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
     final accent = Theme.of(context).colorScheme.primary;
 
@@ -44,9 +46,10 @@ class PlayerBar extends ConsumerWidget {
     }
 
     return ListenableBuilder(
-      listenable: audioService,
+      listenable: Listenable.merge([audioService, settings]),
       builder: (context, _) {
         final song = resolveLiveSong(audioService.currentSong);
+        final lang = settings.language;
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -61,7 +64,7 @@ class PlayerBar extends ConsumerWidget {
               );
             }
 
-            // Diseño de tamaño normal (Escritorio)
+            // Diseño de escritorio
             return Container(
               height: 90,
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -74,7 +77,10 @@ class PlayerBar extends ConsumerWidget {
                   Expanded(
                     flex: 3,
                     child: song == null
-                        ? const Text('Selecciona una canción', style: TextStyle(color: Colors.grey))
+                        ? Text(
+                            AppStrings.t(lang, 'select_song'),
+                            style: const TextStyle(color: Colors.grey),
+                          )
                         : Row(
                             children: [
                               SongCoverWidget(
@@ -119,7 +125,7 @@ class PlayerBar extends ConsumerWidget {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             IconButton(
-                              tooltip: 'Aleatorio',
+                              tooltip: AppStrings.t(lang, 'shuffle'),
                               icon: Icon(
                                 Icons.shuffle,
                                 size: 22,
@@ -129,11 +135,15 @@ class PlayerBar extends ConsumerWidget {
                             ),
                             const SizedBox(width: 8),
                             IconButton(
+                              tooltip: AppStrings.t(lang, 'previous'),
                               icon: const Icon(Icons.skip_previous, size: 28),
                               onPressed: song == null ? null : () => audioService.skipToPrevious(),
                             ),
                             const SizedBox(width: 8),
                             IconButton(
+                              tooltip: audioService.isPlaying
+                                  ? AppStrings.t(lang, 'pause')
+                                  : AppStrings.t(lang, 'play'),
                               icon: Icon(
                                 audioService.isPlaying
                                     ? Icons.pause_circle_filled
@@ -145,16 +155,17 @@ class PlayerBar extends ConsumerWidget {
                             ),
                             const SizedBox(width: 8),
                             IconButton(
+                              tooltip: AppStrings.t(lang, 'next'),
                               icon: const Icon(Icons.skip_next, size: 28),
                               onPressed: song == null ? null : () => audioService.skipToNext(),
                             ),
                             const SizedBox(width: 8),
                             IconButton(
                               tooltip: audioService.loopMode == LoopMode.one
-                                  ? 'Repetir: Una'
+                                  ? AppStrings.t(lang, 'repeat_one')
                                   : audioService.loopMode == LoopMode.all
-                                      ? 'Repetir: Todas'
-                                      : 'Repetir: Desactivado',
+                                      ? AppStrings.t(lang, 'repeat_all')
+                                      : AppStrings.t(lang, 'repeat_off'),
                               icon: Icon(
                                 audioService.loopMode == LoopMode.one
                                     ? Icons.repeat_one
@@ -221,7 +232,7 @@ class PlayerBar extends ConsumerWidget {
                     ),
                   ),
 
-                  // 3. Botón de Letra + Botón de Cola + Control de volumen
+                  // Letra + Cola + Volumen
                   Expanded(
                     flex: 3,
                     child: Row(
@@ -229,7 +240,7 @@ class PlayerBar extends ConsumerWidget {
                       children: [
                         if (onToggleLyrics != null)
                           IconButton(
-                            tooltip: 'Letra',
+                            tooltip: AppStrings.t(lang, 'lyrics'),
                             onPressed: song == null ? null : onToggleLyrics,
                             icon: Icon(
                               isLyricsOpen ? Icons.lyrics : Icons.lyrics_outlined,
@@ -243,7 +254,7 @@ class PlayerBar extends ConsumerWidget {
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: IconButton(
-                              tooltip: 'Cola de reproducción',
+                              tooltip: AppStrings.t(lang, 'play_queue'),
                               onPressed: () => showQueueView(context),
                               icon: Badge(
                                 isLabelVisible: audioService.priorityQueue.isNotEmpty,
@@ -334,7 +345,9 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
   @override
   Widget build(BuildContext context) {
     final audioService = ref.watch(audioPlayerProvider);
+    final settings = ref.watch(appSettingsProvider);
     final accent = Theme.of(context).colorScheme.primary;
+    final lang = settings.language;
     final song = widget.song;
 
     return Container(
@@ -368,22 +381,19 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                       padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
                       child: Row(
                         children: [
-                          // 1. Portada del álbum
                           SongCoverWidget(
                             song: song,
                             size: 44,
                             borderRadius: 8,
                           ),
                           const SizedBox(width: 10),
-
-                          // 2. Nombre de la canción (marquee) y artista debajo
                           Expanded(
                             child: song == null
-                                ? const Text(
-                                    'Selecciona una canción',
+                                ? Text(
+                                    AppStrings.t(lang, 'select_song'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: Colors.grey, fontSize: 13),
+                                    style: const TextStyle(color: Colors.grey, fontSize: 13),
                                   )
                                 : Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -410,12 +420,9 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                                     ],
                                   ),
                           ),
-
                           const SizedBox(width: 4),
-
-                          // 3. Botón de cola de reproducción
                           IconButton(
-                            tooltip: 'Cola de reproducción',
+                            tooltip: AppStrings.t(lang, 'play_queue'),
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
@@ -434,10 +441,8 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                               ),
                             ),
                           ),
-
-                          // 4. Botón de saltar a la siguiente canción
                           IconButton(
-                            tooltip: 'Siguiente canción',
+                            tooltip: AppStrings.t(lang, 'next_song'),
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
@@ -448,10 +453,10 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                             ),
                             onPressed: song == null ? null : () => audioService.skipToNext(),
                           ),
-
-                          // 5. Botón de play/pause
                           IconButton(
-                            tooltip: audioService.isPlaying ? 'Pausar' : 'Reproducir',
+                            tooltip: audioService.isPlaying
+                                ? AppStrings.t(lang, 'pause')
+                                : AppStrings.t(lang, 'play'),
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
@@ -467,8 +472,6 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                         ],
                       ),
                     ),
-
-                    // Barra de duración no interactuable en la parte inferior
                     IgnorePointer(
                       child: StreamBuilder<Duration>(
                         stream: audioService.player.positionStream,

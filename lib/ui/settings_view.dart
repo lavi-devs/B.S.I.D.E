@@ -1,12 +1,25 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../data/database.dart';
+import '../services/app_localizations.dart';
 import '../services/app_settings_service.dart';
 import '../state/providers.dart';
+
+enum _SettingsSection {
+  playback,
+  downloads,
+  sync,
+  library,
+  appearance,
+  language,
+  storage,
+}
 
 class _StorageStats {
   final int downloadsBytes;
@@ -14,6 +27,7 @@ class _StorageStats {
   final int coversBytes;
   final int databaseBytes;
   final String activeDownloadsPath;
+  final String defaultDownloadsPath;
 
   const _StorageStats({
     required this.downloadsBytes,
@@ -21,24 +35,44 @@ class _StorageStats {
     required this.coversBytes,
     required this.databaseBytes,
     required this.activeDownloadsPath,
+    required this.defaultDownloadsPath,
   });
 
   int get totalBytes => downloadsBytes + coversBytes + databaseBytes;
 }
 
+class _ScannedFolderInfo {
+  final String name;
+  final String path;
+  final int songCount;
+
+  const _ScannedFolderInfo({
+    required this.name,
+    required this.path,
+    required this.songCount,
+  });
+}
+
 class SettingsView extends ConsumerStatefulWidget {
   final VoidCallback onClose;
 
-  const SettingsView({
-    super.key,
-    required this.onClose,
-  });
+  const SettingsView({super.key, required this.onClose});
 
   @override
   ConsumerState<SettingsView> createState() => _SettingsViewState();
 }
 
 class _SettingsViewState extends ConsumerState<SettingsView> {
+  final ScrollController _scrollController = ScrollController();
+  late final TextEditingController _hexController;
+  String? _hexError;
+
+  double _targetScrollOffset = 0.0;
+  bool _isSmoothScrolling = false;
+  int _smoothScrollToken = 0;
+
+  _SettingsSection? _activeSection;
+
   bool _isUpdatingYtDlp = false;
   bool _isScanningFolder = false;
   bool _isEnrichingMetadata = false;
@@ -51,7 +85,91 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   @override
   void initState() {
     super.initState();
+    _hexController = TextEditingController(
+      text: ref.read(appSettingsProvider).customAccentHex,
+    );
     _refreshStorageStats();
+  }
+
+  @override
+  void dispose() {
+    _hexController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _applyCustomHex(AppSettingsService settings) async {
+    final ok = await settings.setCustomAccentHex(_hexController.text);
+    if (!mounted) return;
+    if (ok) {
+      _hexController.text = settings.customAccentHex;
+      _hexController.selection = TextSelection.collapsed(
+        offset: _hexController.text.length,
+      );
+      setState(() => _hexError = null);
+      _showSnack('Color aplicado: ${settings.customAccentHex}');
+    } else {
+      setState(() => _hexError = 'Formato inválido. Usa #RRGGBB (ej. #FF5733)');
+    }
+  }
+
+  void _selectPresetColor(AppSettingsService settings, AccentColorPreset preset, String hex) {
+    settings.setAccentPreset(preset);
+    _hexController.text = hex;
+    setState(() => _hexError = null);
+  }
+
+  void _resetScroll() {
+    _isSmoothScrolling = false;
+    _smoothScrollToken++;
+    _targetScrollOffset = 0.0;
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0.0);
+    }
+  }
+
+  void _openSection(_SettingsSection section) {
+    setState(() => _activeSection = section);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resetScroll());
+  }
+
+  void _goBack() {
+    if (_activeSection != null) {
+      setState(() => _activeSection = null);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _resetScroll());
+    } else {
+      widget.onClose();
+    }
+  }
+
+  void _handleDesktopPointerSignal(PointerSignalEvent event) {
+    if (!Platform.isWindows || event is! PointerScrollEvent) return;
+    if (!_scrollController.hasClients) return;
+
+    final position = _scrollController.position;
+    if (position.maxScrollExtent <= 0) return;
+
+    if (!_isSmoothScrolling) {
+      _targetScrollOffset = position.pixels;
+    }
+
+    _targetScrollOffset = (_targetScrollOffset + event.scrollDelta.dy * 1.1)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+
+    _isSmoothScrolling = true;
+    final token = ++_smoothScrollToken;
+
+    _scrollController
+        .animateTo(
+          _targetScrollOffset,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutQuart,
+        )
+        .whenComplete(() {
+      if (token == _smoothScrollToken) {
+        _isSmoothScrolling = false;
+      }
+    });
   }
 
   void _showSnack(String message, {Color? bg}) {
@@ -99,6 +217,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     try {
       final settings = ref.read(appSettingsProvider);
       final supportDir = await getApplicationSupportDirectory();
+      final defaultDir = await settings.getDefaultDownloadDirectory();
       final downloadDir = await settings.resolveDownloadDirectory();
       final coversDir = Directory(p.join(supportDir.path, 'playlist_covers'));
       final dbFile = File(p.join(supportDir.path, 'mi_musica_db.sqlite'));
@@ -120,12 +239,52 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           coversBytes: coversMeasure.bytes,
           databaseBytes: dbBytes,
           activeDownloadsPath: downloadDir.path,
+          defaultDownloadsPath: defaultDir.path,
         );
         _isLoadingStorage = false;
       });
     } catch (_) {
       if (mounted) setState(() => _isLoadingStorage = false);
     }
+  }
+
+  List<_ScannedFolderInfo> _computeScannedFolders(List<Song> allSongs) {
+    final excluded = <String>{};
+    if (_storageStats != null) {
+      excluded.add(p.normalize(_storageStats!.activeDownloadsPath).toLowerCase());
+      excluded.add(p.normalize(_storageStats!.defaultDownloadsPath).toLowerCase());
+    }
+
+    final counts = <String, int>{};
+    final originalPaths = <String, String>{};
+
+    for (final s in allSongs) {
+      final filePath = s.localFilePath;
+      if (filePath == null || filePath.isEmpty || s.status != 'LOCAL') continue;
+      final dirPath = p.normalize(p.dirname(filePath));
+      final lower = dirPath.toLowerCase();
+
+      if (lower.endsWith('mimusicadownloads') ||
+          excluded.any((ex) => lower == ex || lower.startsWith('$ex${Platform.pathSeparator}'))) {
+        continue;
+      }
+
+      counts[lower] = (counts[lower] ?? 0) + 1;
+      originalPaths.putIfAbsent(lower, () => dirPath);
+    }
+
+    final list = counts.entries.map((e) {
+      final fullPath = originalPaths[e.key]!;
+      final baseName = p.basename(fullPath);
+      return _ScannedFolderInfo(
+        name: baseName.isNotEmpty ? baseName : fullPath,
+        path: fullPath,
+        songCount: e.value,
+      );
+    }).toList();
+
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
   }
 
   Future<void> _pickCustomDownloadFolder() async {
@@ -137,14 +296,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       _showSnack('Carpeta de descargas actualizada');
     } catch (e) {
       ref.read(appSettingsProvider).addLog('Ajustes', 'Error eligiendo carpeta: $e');
-      _showSnack('No se pudo seleccionar la carpeta: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     }
   }
 
   Future<void> _resetDownloadFolder() async {
     await ref.read(appSettingsProvider).setCustomDownloadPath(null);
     await _refreshStorageStats();
-    _showSnack('Carpeta de descargas restablecida por defecto');
+    _showSnack('Carpeta restablecida por defecto');
   }
 
   Future<void> _updateYtDlp() async {
@@ -154,7 +313,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       final msg = await ref.read(downloaderProvider).forceUpdateYtDlp();
       _showSnack(msg);
     } catch (e) {
-      _showSnack('Error al actualizar yt-dlp: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     } finally {
       if (mounted) setState(() => _isUpdatingYtDlp = false);
     }
@@ -174,7 +333,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       );
     } catch (e) {
       ref.read(appSettingsProvider).addLog('Escáner', 'Error escaneando carpeta: $e');
-      _showSnack('Error al escanear: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     } finally {
       if (mounted) setState(() => _isScanningFolder = false);
     }
@@ -188,7 +347,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       _showSnack('Metadatos y portadas actualizados');
     } catch (e) {
       ref.read(appSettingsProvider).addLog('Metadatos', 'Error completando metadatos: $e');
-      _showSnack('Error al completar metadatos: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     } finally {
       if (mounted) setState(() => _isEnrichingMetadata = false);
     }
@@ -201,12 +360,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       final count = await ref.read(databaseProvider).relinkCloudSongsWithLocal();
       _showSnack(
         count > 0
-            ? 'Se vincularon $count ${count == 1 ? 'canción' : 'canciones'} con archivos locales'
+            ? 'Se vincularon $count canciones con archivos locales'
             : 'No había canciones pendientes por vincular',
       );
     } catch (e) {
       ref.read(appSettingsProvider).addLog('Biblioteca', 'Error re-vinculando: $e');
-      _showSnack('Error al re-vincular: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     } finally {
       if (mounted) setState(() => _isRelinkingLibrary = false);
     }
@@ -242,7 +401,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         }
       }
 
-      // Limpiar caché de imágenes en memoria
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
 
@@ -254,7 +412,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       );
     } catch (e) {
       ref.read(appSettingsProvider).addLog('Almacenamiento', 'Error limpiando temporales: $e');
-      _showSnack('Error limpiando temporales: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     } finally {
       if (mounted) setState(() => _isCleaningTemp = false);
     }
@@ -283,12 +441,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       await _refreshStorageStats();
       _showSnack(
         missingCount > 0
-            ? 'Se detectaron $missingCount archivos ausentes y se marcaron como pendientes'
+            ? 'Se marcaron $missingCount archivos ausentes como pendientes'
             : 'Todos los archivos locales están en orden',
       );
     } catch (e) {
       ref.read(appSettingsProvider).addLog('Diagnóstico', 'Error verificando archivos: $e');
-      _showSnack('Error verificando archivos: $e', bg: Colors.redAccent);
+      _showSnack('Error: $e', bg: Colors.redAccent);
     } finally {
       if (mounted) setState(() => _isVerifyingFiles = false);
     }
@@ -319,7 +477,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Registro de errores (${logs.length})',
+                      'Logs (${logs.length})',
                       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -329,11 +487,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 width: 520,
                 height: 360,
                 child: logs.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
-                          'No hay errores registrados.\nLos fallos de descargas o del sistema aparecerán aquí.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey, fontSize: 13),
+                          AppStrings.t(settings.language, 'no_logs'),
+                          style: const TextStyle(color: Colors.grey, fontSize: 13),
                         ),
                       )
                     : ListView.separated(
@@ -348,10 +505,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               Row(
                                 children: [
                                   Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 2,
-                                    ),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
                                       color: Colors.amber.withValues(alpha: 0.16),
                                       borderRadius: BorderRadius.circular(4),
@@ -393,10 +547,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     label: const Text('Copiar', style: TextStyle(color: Colors.white70)),
                     onPressed: () async {
                       final text = logs
-                          .map((e) => '[${_formatLogTimestamp(e.timestamp)}] [${e.source}] ${e.message}')
+                          .map((e) =>
+                              '[${_formatLogTimestamp(e.timestamp)}] [${e.source}] ${e.message}')
                           .join('\n');
                       await Clipboard.setData(ClipboardData(text: text));
-                      _showSnack('Registro copiado al portapapeles');
+                      _showSnack('Copiado al portapapeles');
                     },
                   ),
                   TextButton.icon(
@@ -421,15 +576,106 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
-  Widget _buildSectionCard({
+  String _sectionTitle(_SettingsSection? section, AppLanguage lang) {
+    switch (section) {
+      case null:
+        return AppStrings.t(lang, 'settings');
+      case _SettingsSection.playback:
+        return AppStrings.t(lang, 'sec_playback');
+      case _SettingsSection.downloads:
+        return AppStrings.t(lang, 'sec_downloads');
+      case _SettingsSection.sync:
+        return AppStrings.t(lang, 'sec_sync');
+      case _SettingsSection.library:
+        return AppStrings.t(lang, 'sec_library');
+      case _SettingsSection.appearance:
+        return AppStrings.t(lang, 'sec_appearance');
+      case _SettingsSection.language:
+        return AppStrings.t(lang, 'sec_language');
+      case _SettingsSection.storage:
+        return AppStrings.t(lang, 'sec_storage');
+    }
+  }
+
+  Widget _buildCategoryTile({
     required IconData icon,
     required String title,
+    required String subtitle,
     required Color accent,
-    required List<Widget> children,
+    required VoidCallback onTap,
     String? badge,
   }) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 18),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF181818),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF282828)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, size: 22, color: accent),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(color: Colors.grey, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                if (badge != null)
+                  Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      badge,
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
+                    ),
+                  ),
+                const Icon(Icons.chevron_right, color: Colors.white54),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOptionGroup(List<Widget> children) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: const Color(0xFF181818),
         borderRadius: BorderRadius.circular(14),
@@ -437,58 +683,39 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(icon, size: 19, color: accent),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                if (badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      badge,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: Color(0xFF262626)),
-          ...children,
-        ],
+        children: children,
       ),
     );
   }
 
-  Widget _buildAccentOption({
-    required AccentColorPreset preset,
+  Widget _buildLanguageRow({
+    required AppLanguage value,
+    required AppLanguage current,
+    required String title,
+    required String code,
+    required Color accent,
+    required ValueChanged<AppLanguage> onSelect,
+  }) {
+    final selected = value == current;
+    return ListTile(
+      leading: Icon(
+        selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+        color: selected ? accent : Colors.white54,
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          color: selected ? Colors.white : Colors.white70,
+          fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+      subtitle: Text(code, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+      trailing: selected ? Icon(Icons.check, color: accent, size: 20) : null,
+      onTap: () => onSelect(value),
+    );
+  }
+
+  Widget _buildAccentChip({
     required String label,
     required Color color,
     required bool selected,
@@ -502,7 +729,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         duration: const Duration(milliseconds: 140),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.2) : const Color(0xFF222222),
+          color: selected ? color.withValues(alpha: 0.22) : const Color(0xFF222222),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: selected ? color : const Color(0xFF333333),
@@ -535,14 +762,1087 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  List<Widget> _buildMainCategories(AppSettingsService settings, Color accent) {
+    final lang = settings.language;
+    return [
+      _buildCategoryTile(
+        icon: Icons.graphic_eq,
+        title: AppStrings.t(lang, 'sec_playback'),
+        subtitle: AppStrings.t(lang, 'sec_playback_sub'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.playback),
+      ),
+      _buildCategoryTile(
+        icon: Icons.download_for_offline_outlined,
+        title: AppStrings.t(lang, 'sec_downloads'),
+        subtitle: AppStrings.t(lang, 'sec_downloads_sub'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.downloads),
+      ),
+      _buildCategoryTile(
+        icon: Icons.sync_rounded,
+        title: AppStrings.t(lang, 'sec_sync'),
+        subtitle: AppStrings.t(lang, 'sec_sync_sub'),
+        badge: AppStrings.t(lang, 'coming_soon'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.sync),
+      ),
+      _buildCategoryTile(
+        icon: Icons.library_music_outlined,
+        title: AppStrings.t(lang, 'sec_library'),
+        subtitle: AppStrings.t(lang, 'sec_library_sub'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.library),
+      ),
+      _buildCategoryTile(
+        icon: Icons.palette_outlined,
+        title: AppStrings.t(lang, 'sec_appearance'),
+        subtitle: AppStrings.t(lang, 'sec_appearance_sub'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.appearance),
+      ),
+      _buildCategoryTile(
+        icon: Icons.language,
+        title: AppStrings.t(lang, 'sec_language'),
+        subtitle: AppStrings.t(lang, 'sec_language_sub'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.language),
+      ),
+      _buildCategoryTile(
+        icon: Icons.storage_outlined,
+        title: AppStrings.t(lang, 'sec_storage'),
+        subtitle: AppStrings.t(lang, 'sec_storage_sub'),
+        accent: accent,
+        onTap: () => _openSection(_SettingsSection.storage),
+      ),
+    ];
+  }
+
+  List<Widget> _buildSectionDetails(
+    _SettingsSection section,
+    AppSettingsService settings,
+    List<Song> allSongs,
+    Color accent,
+  ) {
+    final lang = settings.language;
+    const div = Divider(height: 1, color: Color(0xFF242424));
+
+    switch (section) {
+      case _SettingsSection.playback:
+        return [
+          _buildOptionGroup([
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'remember_session')),
+              subtitle: Text(
+                AppStrings.t(lang, 'remember_session_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.rememberLastSession,
+              onChanged: settings.setRememberLastSession,
+            ),
+            div,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(AppStrings.t(lang, 'crossfade'), style: const TextStyle(fontSize: 15)),
+                      Text(
+                        settings.crossfadeSeconds == 0
+                            ? AppStrings.t(lang, 'disabled')
+                            : '${settings.crossfadeSeconds.round()} s',
+                        style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    AppStrings.t(lang, 'crossfade_sub'),
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
+                  Slider(
+                    min: 0,
+                    max: 12,
+                    divisions: 12,
+                    value: settings.crossfadeSeconds,
+                    onChanged: settings.setCrossfadeSeconds,
+                  ),
+                ],
+              ),
+            ),
+            if (Platform.isAndroid) ...[
+              div,
+              SwitchListTile(
+                title: Text(AppStrings.t(lang, 'pause_disconnect')),
+                subtitle: Text(
+                  AppStrings.t(lang, 'pause_disconnect_sub'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+                value: settings.pauseOnAudioDisconnect,
+                onChanged: settings.setPauseOnAudioDisconnect,
+              ),
+            ],
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'normalize_vol')),
+              subtitle: Text(
+                AppStrings.t(lang, 'normalize_vol_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.normalizeVolume,
+              onChanged: settings.setNormalizeVolume,
+            ),
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'skip_silence')),
+              subtitle: Text(
+                AppStrings.t(lang, 'skip_silence_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.skipSilence,
+              onChanged: settings.setSkipSilence,
+            ),
+            div,
+            ListTile(
+              title: Text(AppStrings.t(lang, 'queue_end')),
+              subtitle: Text(
+                AppStrings.t(lang, 'queue_end_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF242424),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<QueueEndBehavior>(
+                    value: settings.queueEndBehavior,
+                    dropdownColor: const Color(0xFF282828),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    items: [
+                      DropdownMenuItem(
+                        value: QueueEndBehavior.stop,
+                        child: Text(AppStrings.t(lang, 'stop')),
+                      ),
+                      DropdownMenuItem(
+                        value: QueueEndBehavior.repeatAll,
+                        child: Text(AppStrings.t(lang, 'auto_loop')),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) settings.setQueueEndBehavior(v);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        ];
+
+      case _SettingsSection.downloads:
+        return [
+          _buildOptionGroup([
+            ListTile(
+              title: Text(AppStrings.t(lang, 'audio_quality')),
+              subtitle: Text(
+                AppStrings.t(lang, 'audio_quality_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF242424),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<DownloadQuality>(
+                    value: settings.downloadQuality,
+                    dropdownColor: const Color(0xFF282828),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    items: [
+                      DropdownMenuItem(
+                        value: DownloadQuality.high,
+                        child: Text(AppStrings.t(lang, 'q_high')),
+                      ),
+                      DropdownMenuItem(
+                        value: DownloadQuality.balanced,
+                        child: Text(AppStrings.t(lang, 'q_balanced')),
+                      ),
+                      DropdownMenuItem(
+                        value: DownloadQuality.saver,
+                        child: Text(AppStrings.t(lang, 'q_saver')),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) settings.setDownloadQuality(v);
+                    },
+                  ),
+                ),
+              ),
+            ),
+            div,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(AppStrings.t(lang, 'concurrent_dl'),
+                          style: const TextStyle(fontSize: 15)),
+                      Text(
+                        '${settings.maxConcurrentDownloads} ${AppStrings.t(lang, 'at_once')}',
+                        style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    AppStrings.t(lang, 'concurrent_dl_sub'),
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
+                  Slider(
+                    min: 1,
+                    max: 6,
+                    divisions: 5,
+                    value: settings.maxConcurrentDownloads.toDouble(),
+                    onChanged: (v) => settings.setMaxConcurrentDownloads(v.round()),
+                  ),
+                ],
+              ),
+            ),
+            if (Platform.isAndroid) ...[
+              div,
+              SwitchListTile(
+                title: Text(AppStrings.t(lang, 'wifi_only')),
+                subtitle: Text(
+                  AppStrings.t(lang, 'wifi_only_sub'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+                value: settings.wifiOnlyDownloads,
+                onChanged: settings.setWifiOnlyDownloads,
+              ),
+            ],
+            div,
+            ListTile(
+              title: Text(AppStrings.t(lang, 'custom_folder')),
+              subtitle: Text(
+                settings.customDownloadPath ??
+                    (_storageStats?.activeDownloadsPath ?? AppStrings.t(lang, 'default_folder')),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: Wrap(
+                spacing: 6,
+                children: [
+                  if (settings.customDownloadPath != null)
+                    TextButton(
+                      onPressed: _resetDownloadFolder,
+                      child: Text(
+                        AppStrings.t(lang, 'default_folder'),
+                        style: const TextStyle(color: Colors.grey, fontSize: 12),
+                      ),
+                    ),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFF3E3E3E)),
+                    ),
+                    onPressed: _pickCustomDownloadFolder,
+                    child: Text(AppStrings.t(lang, 'change')),
+                  ),
+                ],
+              ),
+            ),
+            div,
+            ListTile(
+              title: Text(AppStrings.t(lang, 'update_ytdlp')),
+              subtitle: Text(
+                AppStrings.t(lang, 'update_ytdlp_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: _isUpdatingYtDlp ? null : _updateYtDlp,
+                icon: _isUpdatingYtDlp
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                      )
+                    : const Icon(Icons.system_update_alt, size: 17),
+                label: Text(_isUpdatingYtDlp
+                    ? AppStrings.t(lang, 'updating')
+                    : AppStrings.t(lang, 'update')),
+              ),
+            ),
+          ]),
+        ];
+
+      case _SettingsSection.sync:
+        return [
+          _buildOptionGroup([
+            ListTile(
+              contentPadding: const EdgeInsets.all(18),
+              leading: Icon(Icons.devices_other, color: accent, size: 32),
+              title: Text(
+                AppStrings.t(lang, 'coming_soon'),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  AppStrings.t(lang, 'sync_desc'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+              ),
+            ),
+          ]),
+        ];
+
+      case _SettingsSection.library:
+        final scannedFolders = _computeScannedFolders(allSongs);
+        return [
+          _buildOptionGroup([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              AppStrings.t(lang, 'scanned_folders'),
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              AppStrings.t(lang, 'scanned_folders_sub'),
+                              style: const TextStyle(color: Colors.grey, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFF3E3E3E)),
+                        ),
+                        onPressed: _isScanningFolder ? null : _rescanLocalFolder,
+                        icon: _isScanningFolder
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(Icons.create_new_folder_outlined, size: 17, color: accent),
+                        label: Text(_isScanningFolder
+                            ? AppStrings.t(lang, 'scanning')
+                            : AppStrings.t(lang, 'scan_folder')),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (scannedFolders.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF131313),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF262626)),
+                      ),
+                      child: Text(
+                        AppStrings.t(lang, 'no_scanned_folders'),
+                        style: const TextStyle(color: Colors.grey, fontSize: 12.5),
+                      ),
+                    )
+                  else
+                    Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF131313),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF262626)),
+                      ),
+                      child: Column(
+                        children: [
+                          for (int i = 0; i < scannedFolders.length; i++) ...[
+                            if (i > 0) const Divider(height: 1, color: Color(0xFF242424)),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(Icons.folder, color: accent, size: 22),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          scannedFolders[i].name,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        SelectableText(
+                                          scannedFolders[i].path,
+                                          style: const TextStyle(
+                                            color: Colors.grey,
+                                            fontSize: 11.5,
+                                            fontFamily: 'monospace',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      '${scannedFolders[i].songCount}',
+                                      style: TextStyle(
+                                        color: accent,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'auto_metadata')),
+              subtitle: Text(
+                AppStrings.t(lang, 'auto_metadata_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.autoEnrichMetadata,
+              onChanged: settings.setAutoEnrichMetadata,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFF3E3E3E)),
+                    ),
+                    onPressed: _isEnrichingMetadata ? null : _runEnrichMetadata,
+                    icon: _isEnrichingMetadata
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(Icons.auto_fix_high, size: 17, color: accent),
+                    label: Text(AppStrings.t(lang, 'enrich_now')),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFF3E3E3E)),
+                    ),
+                    onPressed: _isRelinkingLibrary ? null : _runRelinkLibrary,
+                    icon: _isRelinkingLibrary
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(Icons.link, size: 17, color: accent),
+                    label: Text(AppStrings.t(lang, 'relink_lib')),
+                  ),
+                ],
+              ),
+            ),
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'auto_lyrics')),
+              subtitle: Text(
+                AppStrings.t(lang, 'auto_lyrics_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.autoFetchLyrics,
+              onChanged: settings.setAutoFetchLyrics,
+            ),
+            div,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(AppStrings.t(lang, 'lyrics_size'),
+                          style: const TextStyle(fontSize: 15)),
+                      Text(
+                        '${settings.lyricsFontSize.round()} pt',
+                        style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    min: 12,
+                    max: 48,
+                    divisions: 36,
+                    value: settings.lyricsFontSize.clamp(12.0, 48.0),
+                    onChanged: settings.setLyricsFontSize,
+                  ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF131313),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF262626)),
+                    ),
+                    child: Text(
+                      AppStrings.t(lang, 'lyrics_preview'),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: settings.lyricsFontSize.clamp(12.0, 48.0),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ]),
+        ];
+
+      case _SettingsSection.appearance:
+        final previewColor = AppSettingsService.parseHexColor(_hexController.text);
+        final customSavedColor =
+            AppSettingsService.parseHexColor(settings.customAccentHex) ?? accent;
+
+        return [
+          _buildOptionGroup([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(AppStrings.t(lang, 'accent_color'), style: const TextStyle(fontSize: 15)),
+                  const SizedBox(height: 4),
+                  Text(
+                    AppStrings.t(lang, 'accent_color_sub'),
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _buildAccentChip(
+                        label: 'Verde',
+                        color: const Color(0xFF1DB954),
+                        selected: settings.accentPreset == AccentColorPreset.green,
+                        onTap: () => _selectPresetColor(
+                          settings,
+                          AccentColorPreset.green,
+                          '#1DB954',
+                        ),
+                      ),
+                      _buildAccentChip(
+                        label: 'Azul',
+                        color: const Color(0xFF38BDF8),
+                        selected: settings.accentPreset == AccentColorPreset.blue,
+                        onTap: () => _selectPresetColor(
+                          settings,
+                          AccentColorPreset.blue,
+                          '#38BDF8',
+                        ),
+                      ),
+                      _buildAccentChip(
+                        label: 'Morado',
+                        color: const Color(0xFFA855F7),
+                        selected: settings.accentPreset == AccentColorPreset.purple,
+                        onTap: () => _selectPresetColor(
+                          settings,
+                          AccentColorPreset.purple,
+                          '#A855F7',
+                        ),
+                      ),
+                      _buildAccentChip(
+                        label: 'Naranja',
+                        color: const Color(0xFFF97316),
+                        selected: settings.accentPreset == AccentColorPreset.orange,
+                        onTap: () => _selectPresetColor(
+                          settings,
+                          AccentColorPreset.orange,
+                          '#F97316',
+                        ),
+                      ),
+                      _buildAccentChip(
+                        label: 'Rosa',
+                        color: const Color(0xFFEC4899),
+                        selected: settings.accentPreset == AccentColorPreset.pink,
+                        onTap: () => _selectPresetColor(
+                          settings,
+                          AccentColorPreset.pink,
+                          '#EC4899',
+                        ),
+                      ),
+                      if (settings.accentPreset == AccentColorPreset.custom)
+                        _buildAccentChip(
+                          label: settings.customAccentHex,
+                          color: customSavedColor,
+                          selected: true,
+                          onTap: () {},
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Color personalizado (Hexadecimal)',
+                    style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: previewColor ?? const Color(0xFF2A2A2A),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: previewColor != null ? Colors.white38 : Colors.redAccent,
+                            width: 2,
+                          ),
+                        ),
+                        child: previewColor == null
+                            ? const Icon(Icons.question_mark, size: 16, color: Colors.white54)
+                            : null,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _hexController,
+                          textCapitalization: TextCapitalization.characters,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(RegExp(r'[#0-9a-fA-FxX]')),
+                            LengthLimitingTextInputFormatter(10),
+                          ],
+                          onChanged: (_) {
+                            setState(() {
+                              _hexError = null;
+                            });
+                          },
+                          onSubmitted: (_) => _applyCustomHex(settings),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFamily: 'monospace',
+                            fontSize: 14,
+                            letterSpacing: 0.8,
+                          ),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: '#1DB954',
+                            hintStyle: const TextStyle(color: Colors.grey),
+                            filled: true,
+                            fillColor: const Color(0xFF131313),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Color(0xFF333333)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(
+                                color: _hexError != null
+                                    ? Colors.redAccent
+                                    : const Color(0xFF333333),
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(
+                                color: previewColor ?? accent,
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: previewColor ?? accent,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        ),
+                        onPressed: () => _applyCustomHex(settings),
+                        child: const Text(
+                          'Aplicar',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_hexError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _hexError!,
+                      style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'marquee')),
+              subtitle: Text(
+                AppStrings.t(lang, 'marquee_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.enableMarquee,
+              onChanged: settings.setEnableMarquee,
+            ),
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'offline_mode')),
+              subtitle: Text(
+                AppStrings.t(lang, 'offline_mode_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.offlineOnlyMode,
+              onChanged: settings.setOfflineOnlyMode,
+            ),
+          ]),
+        ];
+
+      case _SettingsSection.language:
+        return [
+          _buildOptionGroup([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    AppStrings.t(lang, 'lang_title'),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    AppStrings.t(lang, 'lang_desc'),
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            div,
+            _buildLanguageRow(
+              value: AppLanguage.esEs,
+              current: settings.language,
+              title: 'Español (España)',
+              code: 'es-ES',
+              accent: accent,
+              onSelect: settings.setLanguage,
+            ),
+            div,
+            _buildLanguageRow(
+              value: AppLanguage.en,
+              current: settings.language,
+              title: 'English',
+              code: 'en',
+              accent: accent,
+              onSelect: settings.setLanguage,
+            ),
+            div,
+            _buildLanguageRow(
+              value: AppLanguage.de,
+              current: settings.language,
+              title: 'Deutsch',
+              code: 'de',
+              accent: accent,
+              onSelect: settings.setLanguage,
+            ),
+          ]),
+        ];
+
+      case _SettingsSection.storage:
+        final usedDownloads = _storageStats?.downloadsBytes ?? 0;
+        final limitRatio = settings.storageLimitBytes > 0
+            ? (usedDownloads / settings.storageLimitBytes).clamp(0.0, 1.0)
+            : 0.0;
+
+        return [
+          _buildOptionGroup([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          AppStrings.t(lang, 'storage_usage'),
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.refresh, size: 19, color: Colors.white70),
+                        onPressed: _isLoadingStorage ? null : _refreshStorageStats,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_isLoadingStorage || _storageStats == null)
+                    const LinearProgressIndicator(minHeight: 2)
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF131313),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF262626)),
+                      ),
+                      child: Column(
+                        children: [
+                          _StorageRow(
+                            label:
+                                '${AppStrings.t(lang, 'dl_songs')} (${_storageStats!.downloadsFileCount})',
+                            value: _formatBytes(_storageStats!.downloadsBytes),
+                          ),
+                          const SizedBox(height: 6),
+                          _StorageRow(
+                            label: AppStrings.t(lang, 'custom_covers'),
+                            value: _formatBytes(_storageStats!.coversBytes),
+                          ),
+                          const SizedBox(height: 6),
+                          _StorageRow(
+                            label: AppStrings.t(lang, 'database'),
+                            value: _formatBytes(_storageStats!.databaseBytes),
+                          ),
+                          const Divider(height: 16, color: Color(0xFF2A2A2A)),
+                          _StorageRow(
+                            label: AppStrings.t(lang, 'total_used'),
+                            value: _formatBytes(_storageStats!.totalBytes),
+                            highlightColor: accent,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            div,
+            SwitchListTile(
+              title: Text(AppStrings.t(lang, 'limit_storage')),
+              subtitle: Text(
+                AppStrings.t(lang, 'limit_storage_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              value: settings.storageLimitEnabled,
+              onChanged: settings.setStorageLimitEnabled,
+            ),
+            if (settings.storageLimitEnabled)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(AppStrings.t(lang, 'storage_limit'),
+                            style: const TextStyle(fontSize: 14)),
+                        Text(
+                          '${settings.storageLimitGb.toStringAsFixed(1)} GB',
+                          style:
+                              TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      min: 0.5,
+                      max: 64.0,
+                      divisions: 127,
+                      value: settings.storageLimitGb,
+                      onChanged: settings.setStorageLimitGb,
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF131313),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF262626)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                AppStrings.t(lang, 'approx_songs'),
+                                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                              ),
+                              Text(
+                                '≈ ${settings.estimatedSongsForLimit} ${AppStrings.t(lang, 'songs_unit')}',
+                                style: TextStyle(
+                                  color: accent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '(~${settings.estimatedMbPerSong.toStringAsFixed(1)} MB / canción según tu calidad actual)',
+                            style: const TextStyle(color: Colors.grey, fontSize: 11),
+                          ),
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: limitRatio,
+                              minHeight: 6,
+                              backgroundColor: Colors.white12,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                limitRatio >= 0.9 ? Colors.redAccent : accent,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '${_formatBytes(usedDownloads)} / ${settings.storageLimitGb.toStringAsFixed(1)} GB',
+                            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            div,
+            ListTile(
+              title: Text(AppStrings.t(lang, 'clean_temp')),
+              subtitle: Text(
+                AppStrings.t(lang, 'clean_temp_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF3E3E3E)),
+                ),
+                onPressed: _isCleaningTemp ? null : _cleanTemporaryFiles,
+                icon: _isCleaningTemp
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.cleaning_services_outlined, size: 17, color: Colors.amber),
+                label: Text(AppStrings.t(lang, 'clean')),
+              ),
+            ),
+            div,
+            ListTile(
+              title: Text(AppStrings.t(lang, 'verify_files')),
+              subtitle: Text(
+                AppStrings.t(lang, 'verify_files_sub'),
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF3E3E3E)),
+                ),
+                onPressed: _isVerifyingFiles ? null : _verifyLocalFiles,
+                icon: _isVerifyingFiles
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(Icons.fact_check_outlined, size: 17, color: accent),
+                label: Text(AppStrings.t(lang, 'verify')),
+              ),
+            ),
+            div,
+            ListTile(
+              title: Text(AppStrings.t(lang, 'error_logs')),
+              subtitle: Text(
+                settings.logs.isEmpty
+                    ? AppStrings.t(lang, 'no_logs')
+                    : '${settings.logs.length} logs',
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF3E3E3E)),
+                ),
+                onPressed: () => _openLogsDialog(settings),
+                icon: const Icon(Icons.receipt_long_outlined, size: 17, color: Colors.amber),
+                label: Text(AppStrings.t(lang, 'view_logs')),
+              ),
+            ),
+          ]),
+        ];
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
+    final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
 
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
         final accent = settings.accentColor;
+        final lang = settings.language;
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -552,7 +1852,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               color: const Color(0xFF121212),
               child: Column(
                 children: [
-                  // Cabecera
                   Container(
                     padding: EdgeInsets.fromLTRB(
                       isMobile ? 12 : 24,
@@ -566,759 +1865,64 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     child: Row(
                       children: [
                         IconButton(
-                          tooltip: 'Volver',
+                          tooltip: AppStrings.t(lang, 'back'),
                           icon: const Icon(Icons.arrow_back, color: Colors.white),
-                          onPressed: widget.onClose,
+                          onPressed: _goBack,
                         ),
                         const SizedBox(width: 6),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Configuración',
-                                style: TextStyle(
-                                  fontSize: 22,
+                                _sectionTitle(_activeSection, lang),
+                                style: const TextStyle(
+                                  fontSize: 21,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,
                                 ),
                               ),
-                              Text(
-                                'Personaliza reproducción, descargas, biblioteca y diagnóstico',
-                                style: TextStyle(color: Colors.grey, fontSize: 12),
-                              ),
+                              if (_activeSection == null)
+                                Text(
+                                  AppStrings.t(lang, 'settings_subtitle'),
+                                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                                ),
                             ],
                           ),
                         ),
                       ],
                     ),
                   ),
-
-                  // Contenido desplazable
                   Expanded(
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 860),
-                        child: ListView(
-                          padding: EdgeInsets.all(isMobile ? 12 : 24),
-                          physics: const BouncingScrollPhysics(
-                            parent: AlwaysScrollableScrollPhysics(),
+                    child: Listener(
+                      onPointerSignal: _handleDesktopPointerSignal,
+                      child: SingleChildScrollView(
+                        controller: _scrollController,
+                        padding: EdgeInsets.all(isMobile ? 12 : 24),
+                        physics: Platform.isWindows
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(
+                                parent: AlwaysScrollableScrollPhysics(),
+                              ),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 820),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 160),
+                              child: Column(
+                                key: ValueKey(_activeSection?.name ?? 'root'),
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: _activeSection == null
+                                    ? _buildMainCategories(settings, accent)
+                                    : _buildSectionDetails(
+                                        _activeSection!,
+                                        settings,
+                                        allSongs,
+                                        accent,
+                                      ),
+                              ),
+                            ),
                           ),
-                          children: [
-                            // ==================== 1. REPRODUCCIÓN Y AUDIO ====================
-                            _buildSectionCard(
-                              icon: Icons.graphic_eq,
-                              title: '1. Reproducción y Audio',
-                              accent: accent,
-                              children: [
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Recordar última sesión'),
-                                  subtitle: const Text(
-                                    'Restaurar la canción, la cola y el minuto exacto al abrir la app',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.rememberLastSession,
-                                  onChanged: (v) => settings.setRememberLastSession(v),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          const Text(
-                                            'Transición suave (Crossfade)',
-                                            style: TextStyle(fontSize: 15),
-                                          ),
-                                          Text(
-                                            settings.crossfadeSeconds == 0
-                                                ? 'Desactivado'
-                                                : '${settings.crossfadeSeconds.round()} s',
-                                            style: TextStyle(
-                                              color: accent,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const Text(
-                                        'Mezcla el final de una canción con el inicio de la siguiente',
-                                        style: TextStyle(color: Colors.grey, fontSize: 12),
-                                      ),
-                                      Slider(
-                                        activeColor: accent,
-                                        inactiveColor: Colors.white24,
-                                        min: 0,
-                                        max: 12,
-                                        divisions: 12,
-                                        value: settings.crossfadeSeconds,
-                                        onChanged: (v) => settings.setCrossfadeSeconds(v),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (Platform.isAndroid) ...[
-                                  const Divider(height: 1, color: Color(0xFF242424)),
-                                  SwitchListTile(
-                                    activeThumbColor: accent,
-                                    title: const Text('Pausar al desconectar auriculares / Bluetooth'),
-                                    subtitle: const Text(
-                                      'Detiene el audio automáticamente si se desconecta la salida',
-                                      style: TextStyle(color: Colors.grey, fontSize: 12),
-                                    ),
-                                    value: settings.pauseOnAudioDisconnect,
-                                    onChanged: (v) => settings.setPauseOnAudioDisconnect(v),
-                                  ),
-                                ],
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Normalizar volumen'),
-                                  subtitle: const Text(
-                                    'Iguala el nivel de volumen entre pistas descargadas',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.normalizeVolume,
-                                  onChanged: (v) => settings.setNormalizeVolume(v),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Saltar silencios'),
-                                  subtitle: const Text(
-                                    'Acorta silencios prolongados al inicio o final de las pistas',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.skipSilence,
-                                  onChanged: (v) => settings.setSkipSilence(v),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                ListTile(
-                                  title: const Text('Comportamiento al terminar la cola'),
-                                  subtitle: const Text(
-                                    'Elige qué hacer al finalizar la última canción',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF242424),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<QueueEndBehavior>(
-                                        value: settings.queueEndBehavior,
-                                        dropdownColor: const Color(0xFF282828),
-                                        style: const TextStyle(color: Colors.white, fontSize: 13),
-                                        items: const [
-                                          DropdownMenuItem(
-                                            value: QueueEndBehavior.stop,
-                                            child: Text('Detener'),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: QueueEndBehavior.repeatAll,
-                                            child: Text('Bucle automático'),
-                                          ),
-                                        ],
-                                        onChanged: (v) {
-                                          if (v != null) settings.setQueueEndBehavior(v);
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            // ==================== 2. DESCARGAS Y MOTOR (yt-dlp) ====================
-                            _buildSectionCard(
-                              icon: Icons.download_for_offline_outlined,
-                              title: '2. Descargas y Motor (yt-dlp)',
-                              accent: accent,
-                              children: [
-                                ListTile(
-                                  title: const Text('Calidad y formato de audio'),
-                                  subtitle: const Text(
-                                    'Define el bitrate objetivo al descargar nuevas canciones',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF242424),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<DownloadQuality>(
-                                        value: settings.downloadQuality,
-                                        dropdownColor: const Color(0xFF282828),
-                                        style: const TextStyle(color: Colors.white, fontSize: 13),
-                                        items: const [
-                                          DropdownMenuItem(
-                                            value: DownloadQuality.high,
-                                            child: Text('Máxima (M4A/Opus)'),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: DownloadQuality.balanced,
-                                            child: Text('Equilibrada (192 kbps)'),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: DownloadQuality.saver,
-                                            child: Text('Ahorro (128 kbps)'),
-                                          ),
-                                        ],
-                                        onChanged: (v) {
-                                          if (v != null) settings.setDownloadQuality(v);
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          const Text(
-                                            'Descargas simultáneas',
-                                            style: TextStyle(fontSize: 15),
-                                          ),
-                                          Text(
-                                            '${settings.maxConcurrentDownloads} a la vez',
-                                            style: TextStyle(
-                                              color: accent,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const Text(
-                                        'Más descargas en paralelo aceleran lotes grandes pero consumen más recursos',
-                                        style: TextStyle(color: Colors.grey, fontSize: 12),
-                                      ),
-                                      Slider(
-                                        activeColor: accent,
-                                        inactiveColor: Colors.white24,
-                                        min: 1,
-                                        max: 6,
-                                        divisions: 5,
-                                        value: settings.maxConcurrentDownloads.toDouble(),
-                                        onChanged: (v) =>
-                                            settings.setMaxConcurrentDownloads(v.round()),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (Platform.isAndroid) ...[
-                                  const Divider(height: 1, color: Color(0xFF242424)),
-                                  SwitchListTile(
-                                    activeThumbColor: accent,
-                                    title: const Text('Solo descargar por Wi-Fi'),
-                                    subtitle: const Text(
-                                      'Evita descargas cuando estés usando datos móviles',
-                                      style: TextStyle(color: Colors.grey, fontSize: 12),
-                                    ),
-                                    value: settings.wifiOnlyDownloads,
-                                    onChanged: (v) => settings.setWifiOnlyDownloads(v),
-                                  ),
-                                ],
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                ListTile(
-                                  title: const Text('Carpeta de descargas personalizada'),
-                                  subtitle: Text(
-                                    settings.customDownloadPath ??
-                                        (_storageStats?.activeDownloadsPath ?? 'Carpeta por defecto'),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: Wrap(
-                                    spacing: 6,
-                                    children: [
-                                      if (settings.customDownloadPath != null)
-                                        TextButton(
-                                          onPressed: _resetDownloadFolder,
-                                          child: const Text(
-                                            'Por defecto',
-                                            style: TextStyle(color: Colors.grey, fontSize: 12),
-                                          ),
-                                        ),
-                                      OutlinedButton(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: Colors.white,
-                                          side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                        ),
-                                        onPressed: _pickCustomDownloadFolder,
-                                        child: const Text('Cambiar'),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                ListTile(
-                                  title: const Text('Actualizar motor yt-dlp'),
-                                  subtitle: const Text(
-                                    'Fuerza la actualización del motor si empiezan a fallar las descargas',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: accent,
-                                      foregroundColor: Colors.black,
-                                    ),
-                                    onPressed: _isUpdatingYtDlp ? null : _updateYtDlp,
-                                    icon: _isUpdatingYtDlp
-                                        ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: Colors.black,
-                                            ),
-                                          )
-                                        : const Icon(Icons.system_update_alt, size: 17),
-                                    label: Text(_isUpdatingYtDlp ? 'Actualizando...' : 'Actualizar'),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            // ==================== 3. SINCRONIZACIÓN (PC ↔ MÓVIL) ====================
-                            _buildSectionCard(
-                              icon: Icons.sync_rounded,
-                              title: '3. Sincronización (PC ↔ Móvil)',
-                              accent: accent,
-                              badge: 'Próximamente...',
-                              children: const [
-                                ListTile(
-                                  leading: Icon(Icons.devices_other, color: Colors.white54),
-                                  title: Text(
-                                    'Próximamente...',
-                                    style: TextStyle(
-                                      color: Colors.white70,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    'Aquí podrás vincular tu PC y tu móvil para sincronizar playlists, biblioteca y descargas.',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            // ==================== 4. BIBLIOTECA, METADATOS Y LETRAS ====================
-                            _buildSectionCard(
-                              icon: Icons.library_music_outlined,
-                              title: '4. Biblioteca, Metadatos y Letras',
-                              accent: accent,
-                              children: [
-                                ListTile(
-                                  title: const Text('Carpetas locales escaneadas'),
-                                  subtitle: const Text(
-                                    'Importa o vuelve a escanear una carpeta de música en este dispositivo',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                    ),
-                                    onPressed: _isScanningFolder ? null : _rescanLocalFolder,
-                                    icon: _isScanningFolder
-                                        ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(strokeWidth: 2),
-                                          )
-                                        : Icon(Icons.folder_open, size: 17, color: accent),
-                                    label: Text(_isScanningFolder ? 'Escaneando...' : 'Escanear'),
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Completar metadatos automáticamente'),
-                                  subtitle: const Text(
-                                    'Busca portadas, álbumes y fotos de artistas que falten en tu biblioteca',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.autoEnrichMetadata,
-                                  onChanged: (v) => settings.setAutoEnrichMetadata(v),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                                  child: Wrap(
-                                    spacing: 10,
-                                    runSpacing: 8,
-                                    children: [
-                                      OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: Colors.white,
-                                          side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                        ),
-                                        onPressed: _isEnrichingMetadata ? null : _runEnrichMetadata,
-                                        icon: _isEnrichingMetadata
-                                            ? const SizedBox(
-                                                width: 14,
-                                                height: 14,
-                                                child: CircularProgressIndicator(strokeWidth: 2),
-                                              )
-                                            : Icon(Icons.auto_fix_high, size: 17, color: accent),
-                                        label: Text(
-                                          _isEnrichingMetadata
-                                              ? 'Completando...'
-                                              : 'Completar metadatos ahora',
-                                        ),
-                                      ),
-                                      OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: Colors.white,
-                                          side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                        ),
-                                        onPressed: _isRelinkingLibrary ? null : _runRelinkLibrary,
-                                        icon: _isRelinkingLibrary
-                                            ? const SizedBox(
-                                                width: 14,
-                                                height: 14,
-                                                child: CircularProgressIndicator(strokeWidth: 2),
-                                              )
-                                            : Icon(Icons.link, size: 17, color: accent),
-                                        label: Text(
-                                          _isRelinkingLibrary
-                                              ? 'Vinculando...'
-                                              : 'Re-vincular biblioteca',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Descarga automática de letras'),
-                                  subtitle: const Text(
-                                    'Obtiene letras sincronizadas al abrir la pantalla de letra',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.autoFetchLyrics,
-                                  onChanged: (v) => settings.setAutoFetchLyrics(v),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          const Text(
-                                            'Tamaño de fuente de las letras',
-                                            style: TextStyle(fontSize: 15),
-                                          ),
-                                          Text(
-                                            '${settings.lyricsFontSize.round()} pt',
-                                            style: TextStyle(
-                                              color: accent,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      Slider(
-                                        activeColor: accent,
-                                        inactiveColor: Colors.white24,
-                                        min: 14,
-                                        max: 28,
-                                        divisions: 14,
-                                        value: settings.lyricsFontSize,
-                                        onChanged: (v) => settings.setLyricsFontSize(v),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            // ==================== 5. APARIENCIA E INTERFAZ ====================
-                            _buildSectionCard(
-                              icon: Icons.palette_outlined,
-                              title: '5. Apariencia e Interfaz',
-                              accent: accent,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        'Color de acento',
-                                        style: TextStyle(fontSize: 15),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      const Text(
-                                        'Elige el color principal de los controles e indicadores',
-                                        style: TextStyle(color: Colors.grey, fontSize: 12),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        children: [
-                                          _buildAccentOption(
-                                            preset: AccentColorPreset.green,
-                                            label: 'Verde clásico',
-                                            color: const Color(0xFF1DB954),
-                                            selected:
-                                                settings.accentPreset == AccentColorPreset.green,
-                                            onTap: () =>
-                                                settings.setAccentPreset(AccentColorPreset.green),
-                                          ),
-                                          _buildAccentOption(
-                                            preset: AccentColorPreset.blue,
-                                            label: 'Azul',
-                                            color: const Color(0xFF38BDF8),
-                                            selected:
-                                                settings.accentPreset == AccentColorPreset.blue,
-                                            onTap: () =>
-                                                settings.setAccentPreset(AccentColorPreset.blue),
-                                          ),
-                                          _buildAccentOption(
-                                            preset: AccentColorPreset.purple,
-                                            label: 'Morado',
-                                            color: const Color(0xFFA855F7),
-                                            selected:
-                                                settings.accentPreset == AccentColorPreset.purple,
-                                            onTap: () =>
-                                                settings.setAccentPreset(AccentColorPreset.purple),
-                                          ),
-                                          _buildAccentOption(
-                                            preset: AccentColorPreset.orange,
-                                            label: 'Naranja',
-                                            color: const Color(0xFFF97316),
-                                            selected:
-                                                settings.accentPreset == AccentColorPreset.orange,
-                                            onTap: () =>
-                                                settings.setAccentPreset(AccentColorPreset.orange),
-                                          ),
-                                          _buildAccentOption(
-                                            preset: AccentColorPreset.pink,
-                                            label: 'Rosa',
-                                            color: const Color(0xFFEC4899),
-                                            selected:
-                                                settings.accentPreset == AccentColorPreset.pink,
-                                            onTap: () =>
-                                                settings.setAccentPreset(AccentColorPreset.pink),
-                                          ),
-                                          _buildAccentOption(
-                                            preset: AccentColorPreset.dynamicCover,
-                                            label: 'Dinámico (portada)',
-                                            color: const Color(0xFF1DB954),
-                                            icon: Icons.auto_awesome,
-                                            selected: settings.accentPreset ==
-                                                AccentColorPreset.dynamicCover,
-                                            onTap: () => settings.setAccentPreset(
-                                              AccentColorPreset.dynamicCover,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Texto deslizante (Marquee)'),
-                                  subtitle: const Text(
-                                    'Desplaza automáticamente los títulos largos en el reproductor',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.enableMarquee,
-                                  onChanged: (v) => settings.setEnableMarquee(v),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                SwitchListTile(
-                                  activeThumbColor: accent,
-                                  title: const Text('Modo solo offline'),
-                                  subtitle: const Text(
-                                    'Prioriza la música ya descargada y evita peticiones online',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  value: settings.offlineOnlyMode,
-                                  onChanged: (v) => settings.setOfflineOnlyMode(v),
-                                ),
-                              ],
-                            ),
-
-                            // ==================== 6. ALMACENAMIENTO Y DIAGNÓSTICO ====================
-                            _buildSectionCard(
-                              icon: Icons.storage_outlined,
-                              title: '6. Almacenamiento y Diagnóstico',
-                              accent: accent,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          const Expanded(
-                                            child: Text(
-                                              'Uso de espacio',
-                                              style: TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          IconButton(
-                                            tooltip: 'Recalcular espacio',
-                                            visualDensity: VisualDensity.compact,
-                                            icon: const Icon(
-                                              Icons.refresh,
-                                              size: 19,
-                                              color: Colors.white70,
-                                            ),
-                                            onPressed:
-                                                _isLoadingStorage ? null : _refreshStorageStats,
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 8),
-                                      if (_isLoadingStorage || _storageStats == null)
-                                        const Padding(
-                                          padding: EdgeInsets.symmetric(vertical: 8),
-                                          child: LinearProgressIndicator(minHeight: 2),
-                                        )
-                                      else
-                                        Container(
-                                          padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF131313),
-                                            borderRadius: BorderRadius.circular(10),
-                                            border: Border.all(color: const Color(0xFF262626)),
-                                          ),
-                                          child: Column(
-                                            children: [
-                                              _StorageRow(
-                                                label:
-                                                    'Canciones descargadas (${_storageStats!.downloadsFileCount})',
-                                                value:
-                                                    _formatBytes(_storageStats!.downloadsBytes),
-                                              ),
-                                              const SizedBox(height: 6),
-                                              _StorageRow(
-                                                label: 'Portadas personalizadas',
-                                                value: _formatBytes(_storageStats!.coversBytes),
-                                              ),
-                                              const SizedBox(height: 6),
-                                              _StorageRow(
-                                                label: 'Base de datos (SQLite)',
-                                                value: _formatBytes(_storageStats!.databaseBytes),
-                                              ),
-                                              const Divider(height: 16, color: Color(0xFF2A2A2A)),
-                                              _StorageRow(
-                                                label: 'Total ocupado',
-                                                value: _formatBytes(_storageStats!.totalBytes),
-                                                highlightColor: accent,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                ListTile(
-                                  title: const Text('Limpiar archivos temporales'),
-                                  subtitle: const Text(
-                                    'Elimina descargas incompletas (.temp.audio) y limpia caché de imágenes',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                    ),
-                                    onPressed: _isCleaningTemp ? null : _cleanTemporaryFiles,
-                                    icon: _isCleaningTemp
-                                        ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(strokeWidth: 2),
-                                          )
-                                        : const Icon(
-                                            Icons.cleaning_services_outlined,
-                                            size: 17,
-                                            color: Colors.amber,
-                                          ),
-                                    label: Text(_isCleaningTemp ? 'Limpiando...' : 'Limpiar'),
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                ListTile(
-                                  title: const Text('Verificar archivos locales'),
-                                  subtitle: const Text(
-                                    'Detecta canciones borradas fuera de la app y las vuelve a marcar como pendientes',
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                    ),
-                                    onPressed: _isVerifyingFiles ? null : _verifyLocalFiles,
-                                    icon: _isVerifyingFiles
-                                        ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(strokeWidth: 2),
-                                          )
-                                        : Icon(Icons.fact_check_outlined, size: 17, color: accent),
-                                    label: Text(_isVerifyingFiles ? 'Revisando...' : 'Verificar'),
-                                  ),
-                                ),
-                                const Divider(height: 1, color: Color(0xFF242424)),
-                                ListTile(
-                                  title: const Text('Registro de errores (Logs)'),
-                                  subtitle: Text(
-                                    settings.logs.isEmpty
-                                        ? 'Sin errores registrados'
-                                        : '${settings.logs.length} ${settings.logs.length == 1 ? 'evento registrado' : 'eventos registrados'}',
-                                    style: const TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  trailing: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(color: Color(0xFF3E3E3E)),
-                                    ),
-                                    onPressed: () => _openLogsDialog(settings),
-                                    icon: const Icon(
-                                      Icons.receipt_long_outlined,
-                                      size: 17,
-                                      color: Colors.amber,
-                                    ),
-                                    label: const Text('Ver logs'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                          ],
                         ),
                       ),
                     ),

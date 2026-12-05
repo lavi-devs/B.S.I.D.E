@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
+import '../services/app_localizations.dart';
+import '../state/providers.dart';
 
-class DesktopTitleBar extends StatefulWidget {
+class DesktopTitleBar extends ConsumerStatefulWidget {
   final bool isSettingsOpen;
   final VoidCallback onSettingsPressed;
   final TextEditingController searchController;
@@ -30,10 +33,10 @@ class DesktopTitleBar extends StatefulWidget {
   });
 
   @override
-  State<DesktopTitleBar> createState() => _DesktopTitleBarState();
+  ConsumerState<DesktopTitleBar> createState() => _DesktopTitleBarState();
 }
 
-class _DesktopTitleBarState extends State<DesktopTitleBar> with WindowListener {
+class _DesktopTitleBarState extends ConsumerState<DesktopTitleBar> with WindowListener {
   bool _isMaximized = false;
 
   @override
@@ -76,146 +79,149 @@ class _DesktopTitleBarState extends State<DesktopTitleBar> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 48,
-      color: Colors.black,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          const double rightControlsWidth = 46.0 * 4 + 12.0;
-          final double maxCenteredSearchWidth =
-              (constraints.maxWidth - (rightControlsWidth * 2)).clamp(180.0, 420.0);
+    final settings = ref.watch(appSettingsProvider);
+    final accent = Theme.of(context).colorScheme.primary;
 
-          return Stack(
-            children: [
-              // Capa base arrastrable en toda la barra superior
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onDoubleTap: _toggleMaximize,
-                  child: const DragToMoveArea(
-                    child: SizedBox.expand(),
-                  ),
-                ),
-              ),
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final lang = settings.language;
 
-              // Flechas de historial (Atrás / Adelante) a la izquierda
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _NavArrowButton(
-                        tooltip: 'Atrás',
-                        icon: Icons.chevron_left,
-                        enabled: widget.canGoBack,
-                        onPressed: widget.onBack,
+        return Container(
+          height: 48,
+          color: Colors.black,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const double rightControlsWidth = 46.0 * 4 + 12.0;
+              final double maxCenteredSearchWidth =
+                  (constraints.maxWidth - (rightControlsWidth * 2)).clamp(180.0, 420.0);
+
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onDoubleTap: _toggleMaximize,
+                      child: const DragToMoveArea(
+                        child: SizedBox.expand(),
                       ),
-                      const SizedBox(width: 4),
-                      _NavArrowButton(
-                        tooltip: 'Adelante',
-                        icon: Icons.chevron_right,
-                        enabled: widget.canGoForward,
-                        onPressed: widget.onForward,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-
-              // Buscador principal centrado exactamente en el medio de la ventana
-              Align(
-                alignment: Alignment.center,
-                child: SizedBox(
-                  width: maxCenteredSearchWidth,
-                  height: 34,
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: widget.searchController,
-                    builder: (context, value, _) {
-                      return TextField(
-                        controller: widget.searchController,
-                        focusNode: widget.searchFocusNode,
-                        onTap: widget.onSearchTap,
-                        onChanged: widget.onSearchChanged,
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
-                        decoration: InputDecoration(
-                          hintText: '¿Qué quieres reproducir?',
-                          hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
-                          prefixIcon: const Icon(Icons.search, size: 18, color: Colors.grey),
-                          suffixIcon: value.text.isNotEmpty
-                              ? IconButton(
-                                  tooltip: 'Limpiar búsqueda',
-                                  padding: EdgeInsets.zero,
-                                  icon: const Icon(Icons.close, size: 16, color: Colors.grey),
-                                  onPressed: widget.onClearSearch,
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: const Color(0xFF1F1F1F),
-                          contentPadding:
-                              const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(20),
-                            borderSide: BorderSide.none,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _NavArrowButton(
+                            tooltip: AppStrings.t(lang, 'nav_back'),
+                            icon: Icons.chevron_left,
+                            enabled: widget.canGoBack,
+                            onPressed: widget.onBack,
                           ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(20),
-                            borderSide: const BorderSide(color: Color(0xFF1DB954), width: 1.2),
+                          const SizedBox(width: 4),
+                          _NavArrowButton(
+                            tooltip: AppStrings.t(lang, 'nav_forward'),
+                            icon: Icons.chevron_right,
+                            enabled: widget.canGoForward,
+                            onPressed: widget.onForward,
                           ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.center,
+                    child: SizedBox(
+                      width: maxCenteredSearchWidth,
+                      height: 34,
+                      child: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: widget.searchController,
+                        builder: (context, value, _) {
+                          return TextField(
+                            controller: widget.searchController,
+                            focusNode: widget.searchFocusNode,
+                            onTap: widget.onSearchTap,
+                            onChanged: widget.onSearchChanged,
+                            style: const TextStyle(color: Colors.white, fontSize: 13),
+                            decoration: InputDecoration(
+                              hintText: AppStrings.t(lang, 'search_hint'),
+                              hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
+                              prefixIcon: const Icon(Icons.search, size: 18, color: Colors.grey),
+                              suffixIcon: value.text.isNotEmpty
+                                  ? IconButton(
+                                      tooltip: AppStrings.t(lang, 'clear_search'),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.close, size: 16, color: Colors.grey),
+                                      onPressed: widget.onClearSearch,
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: const Color(0xFF1F1F1F),
+                              contentPadding:
+                                  const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                borderSide: BorderSide.none,
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                borderSide: BorderSide(color: accent, width: 1.2),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _TitleBarIconButton(
+                          tooltip: AppStrings.t(lang, 'settings_short'),
+                          icon: Icons.settings,
+                          iconSize: 18,
+                          iconColor: widget.isSettingsOpen ? accent : Colors.grey[300]!,
+                          onPressed: widget.onSettingsPressed,
                         ),
-                      );
-                    },
+                        const SizedBox(width: 4),
+                        _TitleBarIconButton(
+                          tooltip: AppStrings.t(lang, 'minimize'),
+                          icon: Icons.remove,
+                          iconSize: 18,
+                          iconColor: Colors.grey[300]!,
+                          onPressed: () => windowManager.minimize(),
+                        ),
+                        _TitleBarIconButton(
+                          tooltip: _isMaximized
+                              ? AppStrings.t(lang, 'restore')
+                              : AppStrings.t(lang, 'maximize'),
+                          icon: _isMaximized ? Icons.filter_none : Icons.crop_square,
+                          iconSize: _isMaximized ? 14 : 16,
+                          iconColor: Colors.grey[300]!,
+                          onPressed: _toggleMaximize,
+                        ),
+                        _TitleBarIconButton(
+                          tooltip: AppStrings.t(lang, 'close'),
+                          icon: Icons.close,
+                          iconSize: 18,
+                          iconColor: Colors.grey[300]!,
+                          hoverColor: const Color(0xFFE81123),
+                          hoverIconColor: Colors.white,
+                          onPressed: () => windowManager.close(),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-
-              // Botón de Ajustes y controles de ventana alineados a la derecha
-              Align(
-                alignment: Alignment.centerRight,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _TitleBarIconButton(
-                      tooltip: 'Ajustes',
-                      icon: Icons.settings,
-                      iconSize: 18,
-                      iconColor: widget.isSettingsOpen
-                          ? const Color(0xFF1DB954)
-                          : Colors.grey[300]!,
-                      onPressed: widget.onSettingsPressed,
-                    ),
-                    const SizedBox(width: 4),
-                    _TitleBarIconButton(
-                      tooltip: 'Minimizar',
-                      icon: Icons.remove,
-                      iconSize: 18,
-                      iconColor: Colors.grey[300]!,
-                      onPressed: () => windowManager.minimize(),
-                    ),
-                    _TitleBarIconButton(
-                      tooltip: _isMaximized ? 'Restaurar' : 'Maximizar',
-                      icon: _isMaximized ? Icons.filter_none : Icons.crop_square,
-                      iconSize: _isMaximized ? 14 : 16,
-                      iconColor: Colors.grey[300]!,
-                      onPressed: _toggleMaximize,
-                    ),
-                    _TitleBarIconButton(
-                      tooltip: 'Cerrar',
-                      icon: Icons.close,
-                      iconSize: 18,
-                      iconColor: Colors.grey[300]!,
-                      hoverColor: const Color(0xFFE81123),
-                      hoverIconColor: Colors.white,
-                      onPressed: () => windowManager.close(),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

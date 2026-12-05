@@ -438,6 +438,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     required OnlineTrack track,
   }) async {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final accent = Theme.of(context).colorScheme.primary;
 
     final action = await showMenu<String>(
       context: context,
@@ -446,8 +447,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
         globalPosition & const Size(40, 40),
         Offset.zero & overlay.size,
       ),
-      items: const [
-        PopupMenuItem(
+      items: [
+        const PopupMenuItem(
           value: 'add_to_queue',
           child: Row(
             children: [
@@ -457,7 +458,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
             ],
           ),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: 'go_to_queue',
           child: Row(
             children: [
@@ -467,8 +468,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
             ],
           ),
         ),
-        PopupMenuDivider(height: 8),
-        PopupMenuItem(
+        const PopupMenuDivider(height: 8),
+        const PopupMenuItem(
           value: 'add_to_playlist',
           child: Row(
             children: [
@@ -482,9 +483,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
           value: 'download',
           child: Row(
             children: [
-              Icon(Icons.download, size: 18, color: Color(0xFF1DB954)),
-              SizedBox(width: 10),
-              Text('Descargar ahora'),
+              Icon(Icons.download, size: 18, color: accent),
+              const SizedBox(width: 10),
+              const Text('Descargar ahora'),
             ],
           ),
         ),
@@ -509,6 +510,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     required OnlinePlaylist playlist,
   }) async {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final accent = Theme.of(context).colorScheme.primary;
     final target = OnlineCollectionTarget(
       type: OnlineCollectionType.playlist,
       id: playlist.id,
@@ -536,13 +538,13 @@ class _SearchViewState extends ConsumerState<SearchView> {
           ),
         ),
         if (widget.onImportOnlineCollectionByTarget != null)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'save_playlist',
             child: Row(
               children: [
-                Icon(Icons.playlist_add_check, size: 18, color: Color(0xFF1DB954)),
-                SizedBox(width: 10),
-                Text('Guardar como Playlist'),
+                Icon(Icons.playlist_add_check, size: 18, color: accent),
+                const SizedBox(width: 10),
+                const Text('Guardar como Playlist'),
               ],
             ),
           ),
@@ -565,6 +567,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     required VoidCallback onSwipeQueue,
   }) {
     if (!Platform.isAndroid) return child;
+    final accent = Theme.of(context).colorScheme.primary;
 
     return Dismissible(
       key: ValueKey(swipeKey),
@@ -575,7 +578,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
       movementDuration: const Duration(milliseconds: 200),
       background: Container(
         decoration: BoxDecoration(
-          color: isLocal ? const Color(0xFF1DB954) : const Color(0xFF3A3A3A),
+          color: isLocal ? accent : const Color(0xFF3A3A3A),
           borderRadius: BorderRadius.circular(8),
         ),
         alignment: Alignment.centerLeft,
@@ -613,9 +616,11 @@ class _SearchViewState extends ConsumerState<SearchView> {
     required bool selected,
     required VoidCallback onTap,
     IconData? icon,
-    Color activeBg = const Color(0xFF1DB954),
+    Color? activeBg,
     double fontSize = 12,
   }) {
+    final effectiveBg = activeBg ?? Theme.of(context).colorScheme.primary;
+
     return InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: onTap,
@@ -623,10 +628,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
         duration: const Duration(milliseconds: 140),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? activeBg : const Color(0xFF242424),
+          color: selected ? effectiveBg : const Color(0xFF242424),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: selected ? activeBg : const Color(0xFF333333),
+            color: selected ? effectiveBg : const Color(0xFF333333),
           ),
         ),
         child: Row(
@@ -923,6 +928,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }) {
     final isLocal = _isSongLocal(song);
     final isDownloading = song.status == 'DOWNLOADING';
+    final accent = Theme.of(context).colorScheme.primary;
 
     final tile = GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -950,11 +956,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: isCurrent
-                ? const Color(0xFF1DB954).withValues(alpha: 0.1)
-                : const Color(0xFF181818),
+            color: isCurrent ? accent.withValues(alpha: 0.1) : const Color(0xFF181818),
             borderRadius: BorderRadius.circular(8),
-            border: isCurrent ? Border.all(color: const Color(0xFF1DB954), width: 1.2) : null,
+            border: isCurrent ? Border.all(color: accent, width: 1.2) : null,
           ),
           child: Row(
             children: [
@@ -969,7 +973,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
+                        color: isCurrent ? accent : Colors.white,
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
                       ),
@@ -1006,7 +1010,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                           child: CircularProgressIndicator(
                             value: progress > 0.05 ? progress : null,
                             strokeWidth: 2,
-                            color: const Color(0xFF1DB954),
+                            color: accent,
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -1022,7 +1026,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         ? (isPlaying ? Icons.equalizer : Icons.pause)
                         : (isLocal ? Icons.check_circle : Icons.cloud_download_outlined),
                     size: 18,
-                    color: isLocal ? const Color(0xFF1DB954) : Colors.amber,
+                    color: isLocal ? accent : Colors.amber,
                   );
                 },
               ),
@@ -1067,6 +1071,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final isLocal = matched != null && _isSongLocal(matched);
     final isDownloading = matched != null && matched.status == 'DOWNLOADING';
     final isCurrent = matched != null && matched.id == currentSongId;
+    final accent = Theme.of(context).colorScheme.primary;
 
     void openMenu(Offset globalPos) {
       if (matched != null) {
@@ -1092,11 +1097,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: isCurrent
-                ? const Color(0xFF1DB954).withValues(alpha: 0.1)
-                : const Color(0xFF181818),
+            color: isCurrent ? accent.withValues(alpha: 0.1) : const Color(0xFF181818),
             borderRadius: BorderRadius.circular(8),
-            border: isCurrent ? Border.all(color: const Color(0xFF1DB954), width: 1.2) : null,
+            border: isCurrent ? Border.all(color: accent, width: 1.2) : null,
           ),
           child: Row(
             children: [
@@ -1111,7 +1114,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
+                        color: isCurrent ? accent : Colors.white,
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
                       ),
@@ -1159,7 +1162,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                           child: CircularProgressIndicator(
                             value: progress > 0.05 ? progress : null,
                             strokeWidth: 2,
-                            color: const Color(0xFF1DB954),
+                            color: accent,
                           ),
                         ),
                         if (matched != null)
@@ -1177,7 +1180,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                     return IconButton(
                       tooltip: 'Reproducir (en dispositivo)',
                       visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.play_circle_fill, color: Color(0xFF1DB954), size: 22),
+                      icon: Icon(Icons.play_circle_fill, color: accent, size: 22),
                       onPressed: () => widget.onPlayLocalSong(matched, [matched]),
                     );
                   }
@@ -1185,7 +1188,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                   return IconButton(
                     tooltip: 'Descargar canción',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.download, color: Color(0xFF1DB954), size: 20),
+                    icon: Icon(Icons.download, color: accent, size: 20),
                     onPressed: () => widget.onDownloadOnlineTrack(track),
                   );
                 },
@@ -1244,6 +1247,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
     final downloader = ref.watch(downloaderProvider);
+    final accent = Theme.of(context).colorScheme.primary;
 
     final trimmedQuery = widget.query.trim();
     final normQuery = AppDatabase.normalizeMusicText(trimmedQuery, isTitle: false);
@@ -1355,10 +1359,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
           _buildFilterBars(),
           const SizedBox(height: 10),
           if (anyOnlineLoading && showOnline && trimmedQuery.length >= 2)
-            const LinearProgressIndicator(
+            LinearProgressIndicator(
               minHeight: 2,
-              color: Color(0xFF1DB954),
-              backgroundColor: Color(0xFF282828),
+              color: accent,
+              backgroundColor: const Color(0xFF282828),
             ),
           Expanded(
             child: trimmedQuery.isEmpty
@@ -1394,16 +1398,16 @@ class _SearchViewState extends ConsumerState<SearchView> {
                     children: [
                       if (showLocal) ...[
                         if (_sourceFilter == SearchSourceFilter.all)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 12, bottom: 2),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12, bottom: 2),
                             child: Row(
                               children: [
-                                Icon(Icons.library_music, size: 16, color: Color(0xFF1DB954)),
-                                SizedBox(width: 8),
+                                Icon(Icons.library_music, size: 16, color: accent),
+                                const SizedBox(width: 8),
                                 Text(
                                   'EN TU BIBLIOTECA',
                                   style: TextStyle(
-                                    color: Color(0xFF1DB954),
+                                    color: accent,
                                     fontSize: 12,
                                     fontWeight: FontWeight.bold,
                                     letterSpacing: 0.8,
@@ -1852,6 +1856,7 @@ class _OnlineCollectionDetailViewState
     required OnlineTrack track,
   }) async {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final accent = Theme.of(context).colorScheme.primary;
 
     final action = await showMenu<String>(
       context: context,
@@ -1860,8 +1865,8 @@ class _OnlineCollectionDetailViewState
         globalPosition & const Size(40, 40),
         Offset.zero & overlay.size,
       ),
-      items: const [
-        PopupMenuItem(
+      items: [
+        const PopupMenuItem(
           value: 'add_to_queue',
           child: Row(
             children: [
@@ -1871,7 +1876,7 @@ class _OnlineCollectionDetailViewState
             ],
           ),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: 'go_to_queue',
           child: Row(
             children: [
@@ -1881,8 +1886,8 @@ class _OnlineCollectionDetailViewState
             ],
           ),
         ),
-        PopupMenuDivider(height: 8),
-        PopupMenuItem(
+        const PopupMenuDivider(height: 8),
+        const PopupMenuItem(
           value: 'add_to_playlist',
           child: Row(
             children: [
@@ -1896,9 +1901,9 @@ class _OnlineCollectionDetailViewState
           value: 'download',
           child: Row(
             children: [
-              Icon(Icons.download, size: 18, color: Color(0xFF1DB954)),
-              SizedBox(width: 10),
-              Text('Descargar ahora'),
+              Icon(Icons.download, size: 18, color: accent),
+              const SizedBox(width: 10),
+              const Text('Descargar ahora'),
             ],
           ),
         ),
@@ -1934,6 +1939,7 @@ class _OnlineCollectionDetailViewState
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
     final downloader = ref.watch(downloaderProvider);
+    final accent = Theme.of(context).colorScheme.primary;
     final coverSize = widget.isMobile ? 88.0 : 124.0;
     final detailMatchMap = _buildOnlineToLocalMatchMap(
       onlineTracks: _tracks,
@@ -2017,7 +2023,7 @@ class _OnlineCollectionDetailViewState
                           children: [
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF1DB954),
+                                backgroundColor: accent,
                                 foregroundColor: Colors.black,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
@@ -2064,10 +2070,10 @@ class _OnlineCollectionDetailViewState
                                 ),
                               ),
                               onPressed: () => widget.onDownloadAllTracks(_tracks),
-                              icon: const Icon(
+                              icon: Icon(
                                 Icons.download_for_offline,
                                 size: 18,
-                                color: Color(0xFF1DB954),
+                                color: accent,
                               ),
                               label: const Text(
                                 'Descargar todas',
@@ -2179,9 +2185,7 @@ class _OnlineCollectionDetailViewState
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  color: isCurrent
-                                                      ? const Color(0xFF1DB954)
-                                                      : Colors.white,
+                                                  color: isCurrent ? accent : Colors.white,
                                                   fontWeight: FontWeight.w500,
                                                   fontSize: 14,
                                                 ),
@@ -2237,7 +2241,7 @@ class _OnlineCollectionDetailViewState
                                                       value:
                                                           progress > 0.05 ? progress : null,
                                                       strokeWidth: 2,
-                                                      color: const Color(0xFF1DB954),
+                                                      color: accent,
                                                     ),
                                                   ),
                                                 ),
@@ -2247,9 +2251,9 @@ class _OnlineCollectionDetailViewState
                                               return IconButton(
                                                 tooltip: 'Reproducir (en dispositivo)',
                                                 visualDensity: VisualDensity.compact,
-                                                icon: const Icon(
+                                                icon: Icon(
                                                   Icons.play_circle_fill,
-                                                  color: Color(0xFF1DB954),
+                                                  color: accent,
                                                   size: 22,
                                                 ),
                                                 onPressed: () => widget.onPlayLocalSong(
@@ -2261,9 +2265,9 @@ class _OnlineCollectionDetailViewState
                                             return IconButton(
                                               tooltip: 'Descargar canción',
                                               visualDensity: VisualDensity.compact,
-                                              icon: const Icon(
+                                              icon: Icon(
                                                 Icons.download,
-                                                color: Color(0xFF1DB954),
+                                                color: accent,
                                                 size: 20,
                                               ),
                                               onPressed: () =>
@@ -2303,9 +2307,7 @@ class _OnlineCollectionDetailViewState
                                 },
                                 movementDuration: const Duration(milliseconds: 200),
                                 background: Container(
-                                  color: isLocal
-                                      ? const Color(0xFF1DB954)
-                                      : const Color(0xFF3A3A3A),
+                                  color: isLocal ? accent : const Color(0xFF3A3A3A),
                                   alignment: Alignment.centerLeft,
                                   padding: const EdgeInsets.symmetric(horizontal: 20),
                                   child: Row(

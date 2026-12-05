@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 enum DownloadQuality { high, balanced, saver }
 enum QueueEndBehavior { stop, repeatAll }
-enum AccentColorPreset { green, blue, purple, orange, pink, dynamicCover }
+enum AccentColorPreset { green, blue, purple, orange, pink, dynamicCover, custom }
 enum AppLanguage { esEs, en, de }
 
 class AppLogEntry {
@@ -56,6 +56,7 @@ class AppSettingsService extends ChangeNotifier {
   double _lyricsFontSize = 20.0;
 
   AccentColorPreset _accentPreset = AccentColorPreset.green;
+  String _customAccentHex = '#1DB954';
   bool _enableMarquee = true;
   bool _offlineOnlyMode = false;
 
@@ -69,6 +70,31 @@ class AppSettingsService extends ChangeNotifier {
 
   AppSettingsService() {
     unawaited(_loadFromDisk());
+  }
+
+  /// Normaliza una cadena hexadecimal (#RRGGBB, RRGGBB, 0xFFRRGGBB) a formato #RRGGBB
+  static String? normalizeHex(String input) {
+    var cleaned = input.trim().toUpperCase();
+    if (cleaned.startsWith('#')) {
+      cleaned = cleaned.substring(1);
+    } else if (cleaned.startsWith('0X')) {
+      cleaned = cleaned.substring(2);
+    }
+    if (cleaned.length == 8) {
+      cleaned = cleaned.substring(2);
+    }
+    if (cleaned.length != 6 || !RegExp(r'^[0-9A-F]{6}$').hasMatch(cleaned)) {
+      return null;
+    }
+    return '#$cleaned';
+  }
+
+  static Color? parseHexColor(String input) {
+    final normalized = normalizeHex(input);
+    if (normalized == null) return null;
+    final value = int.tryParse('FF${normalized.substring(1)}', radix: 16);
+    if (value == null) return null;
+    return Color(value);
   }
 
   bool get isLoaded => _loaded;
@@ -89,6 +115,7 @@ class AppSettingsService extends ChangeNotifier {
   double get lyricsFontSize => _lyricsFontSize;
 
   AccentColorPreset get accentPreset => _accentPreset;
+  String get customAccentHex => _customAccentHex;
   bool get enableMarquee => _enableMarquee;
   bool get offlineOnlyMode => _offlineOnlyMode;
 
@@ -127,6 +154,8 @@ class AppSettingsService extends ChangeNotifier {
         return const Color(0xFFF97316);
       case AccentColorPreset.pink:
         return const Color(0xFFEC4899);
+      case AccentColorPreset.custom:
+        return parseHexColor(_customAccentHex) ?? const Color(0xFF1DB954);
     }
   }
 
@@ -150,9 +179,20 @@ class AppSettingsService extends ChangeNotifier {
   Future<void> setAutoEnrichMetadata(bool v) => _update(() => _autoEnrichMetadata = v);
   Future<void> setAutoFetchLyrics(bool v) => _update(() => _autoFetchLyrics = v);
   Future<void> setLyricsFontSize(double v) =>
-      _update(() => _lyricsFontSize = v.clamp(14.0, 32.0));
+      _update(() => _lyricsFontSize = v.clamp(12.0, 48.0));
 
   Future<void> setAccentPreset(AccentColorPreset v) => _update(() => _accentPreset = v);
+
+  Future<bool> setCustomAccentHex(String rawHex) async {
+    final normalized = normalizeHex(rawHex);
+    if (normalized == null) return false;
+    await _update(() {
+      _customAccentHex = normalized;
+      _accentPreset = AccentColorPreset.custom;
+    });
+    return true;
+  }
+
   Future<void> setEnableMarquee(bool v) => _update(() => _enableMarquee = v);
   Future<void> setOfflineOnlyMode(bool v) => _update(() => _offlineOnlyMode = v);
 
@@ -290,13 +330,17 @@ class AppSettingsService extends ChangeNotifier {
           _autoEnrichMetadata = decoded['autoEnrichMetadata'] as bool? ?? true;
           _autoFetchLyrics = decoded['autoFetchLyrics'] as bool? ?? true;
           _lyricsFontSize =
-              ((decoded['lyricsFontSize'] as num?)?.toDouble() ?? 20.0).clamp(14.0, 32.0);
+              ((decoded['lyricsFontSize'] as num?)?.toDouble() ?? 20.0).clamp(12.0, 48.0);
 
           _accentPreset = _parseEnum(
             AccentColorPreset.values,
             decoded['accentPreset']?.toString(),
             AccentColorPreset.green,
           );
+          final savedHex = normalizeHex(decoded['customAccentHex']?.toString() ?? '');
+          if (savedHex != null) {
+            _customAccentHex = savedHex;
+          }
           _enableMarquee = decoded['enableMarquee'] as bool? ?? true;
           _offlineOnlyMode = decoded['offlineOnlyMode'] as bool? ?? false;
           _language = _parseEnum(
@@ -354,6 +398,7 @@ class AppSettingsService extends ChangeNotifier {
           'autoFetchLyrics': _autoFetchLyrics,
           'lyricsFontSize': _lyricsFontSize,
           'accentPreset': _accentPreset.name,
+          'customAccentHex': _customAccentHex,
           'enableMarquee': _enableMarquee,
           'offlineOnlyMode': _offlineOnlyMode,
           'language': _language.name,

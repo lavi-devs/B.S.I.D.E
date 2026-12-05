@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/database.dart';
+import '../services/app_localizations.dart';
+import '../services/app_settings_service.dart';
 import '../services/lyrics_service.dart';
 import '../state/providers.dart';
 import 'cover_widgets.dart';
@@ -33,7 +35,6 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
   @override
   void didUpdateWidget(covariant NowPlayingPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Si se cierra la vista grande de letras, recarga desde caché local por si cambió el desfase
     if (oldWidget.isLyricsOpen && !widget.isLyricsOpen) {
       final current = ref.read(audioPlayerProvider).currentSong;
       if (current != null) {
@@ -84,12 +85,12 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
     return result;
   }
 
-  Widget _buildMiniLyricsCard(Song song) {
+  Widget _buildMiniLyricsCard(Song song, Color accent, AppLanguage lang) {
     final audioService = ref.watch(audioPlayerProvider);
 
     Widget buildLyricsBody() {
       if (_isLoadingLyrics) {
-        return const SizedBox(
+        return SizedBox(
           height: 112,
           child: Center(
             child: SizedBox(
@@ -97,7 +98,7 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
               height: 20,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: Color(0xFF1DB954),
+                color: accent,
               ),
             ),
           ),
@@ -106,26 +107,26 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
 
       final data = _lyricsData;
       if (data == null || data.isEmpty) {
-        return const Padding(
-          padding: EdgeInsets.symmetric(vertical: 14),
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
           child: Text(
-            'No hay letra disponible para esta canción.',
-            style: TextStyle(color: Colors.white60, fontSize: 12),
+            AppStrings.t(lang, 'no_lyrics_available'),
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
         );
       }
 
       if (data.isInstrumental && !data.hasSynced && !data.hasPlain) {
-        return const Padding(
-          padding: EdgeInsets.symmetric(vertical: 14),
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
           child: Row(
             children: [
-              Icon(Icons.piano, size: 18, color: Color(0xFF1DB954)),
-              SizedBox(width: 8),
+              Icon(Icons.piano, size: 18, color: accent),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Canción instrumental',
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                  AppStrings.t(lang, 'instrumental_song'),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ),
             ],
@@ -198,19 +199,20 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
       );
     }
 
+    final topBg = Color.lerp(const Color(0xFF141414), accent, 0.24)!;
+    final bottomBg = Color.lerp(const Color(0xFF121212), accent, 0.08)!;
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF1A3A2A), Color(0xFF131D17)],
+          colors: [topBg, bottomBg],
         ),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: widget.isLyricsOpen
-              ? const Color(0xFF1DB954)
-              : Colors.white.withValues(alpha: 0.08),
+          color: widget.isLyricsOpen ? accent : Colors.white.withValues(alpha: 0.08),
         ),
       ),
       child: Column(
@@ -218,14 +220,14 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
         children: [
           Row(
             children: [
-              const Icon(Icons.lyrics_outlined, size: 16, color: Color(0xFF1DB954)),
+              Icon(Icons.lyrics_outlined, size: 16, color: accent),
               const SizedBox(width: 6),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Letra',
+                  AppStrings.t(lang, 'lyrics'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
                     color: Colors.white,
@@ -233,7 +235,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                 ),
               ),
               Tooltip(
-                message: widget.isLyricsOpen ? 'Cerrar vista ampliada' : 'Ampliar letra',
+                message: widget.isLyricsOpen
+                    ? AppStrings.t(lang, 'reduce_lyrics_tooltip')
+                    : AppStrings.t(lang, 'expand_lyrics_tooltip'),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(16),
                   onTap: widget.onOpenLyrics,
@@ -253,7 +257,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          widget.isLyricsOpen ? 'Reducir' : 'Ampliar',
+                          widget.isLyricsOpen
+                              ? AppStrings.t(lang, 'reduce_lyrics')
+                              : AppStrings.t(lang, 'expand_lyrics'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,
@@ -278,7 +284,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
   Widget build(BuildContext context) {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
+    final settings = ref.watch(appSettingsProvider);
     final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
+    final accent = Theme.of(context).colorScheme.primary;
 
     Song? resolveLiveSong(Song? raw) {
       if (raw == null) return null;
@@ -291,8 +299,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
     final coverSize = (widget.width - 32.0).clamp(150.0, 380.0);
 
     return ListenableBuilder(
-      listenable: audioService,
+      listenable: Listenable.merge([audioService, settings]),
       builder: (context, _) {
+        final lang = settings.language;
         final song = resolveLiveSong(audioService.currentSong);
         final nextSong = resolveLiveSong(audioService.nextSong);
         final contextName = audioService.currentContextName;
@@ -313,28 +322,28 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
           width: widget.width,
           color: Colors.black,
           child: song == null
-              ? const Center(
+              ? Center(
                   child: Padding(
-                    padding: EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(24),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.music_note, color: Color(0xFF2E2E2E), size: 54),
-                        SizedBox(height: 12),
+                        const Icon(Icons.music_note, color: Color(0xFF2E2E2E), size: 54),
+                        const SizedBox(height: 12),
                         Text(
-                          'Nada reproduciéndose',
+                          AppStrings.t(lang, 'nothing_playing'),
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             color: Colors.white70,
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
                           ),
                         ),
-                        SizedBox(height: 6),
+                        const SizedBox(height: 6),
                         Text(
-                          'Elige una canción para ver aquí su portada, letra, artista y la siguiente pista.',
+                          AppStrings.t(lang, 'nothing_playing_hint'),
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                          style: const TextStyle(color: Colors.grey, fontSize: 12),
                         ),
                       ],
                     ),
@@ -343,10 +352,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    // 1. Playlist / origen de reproducción
                     Row(
                       children: [
-                        const Icon(Icons.queue_music, size: 16, color: Color(0xFF1DB954)),
+                        Icon(Icons.queue_music, size: 16, color: accent),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -363,8 +371,6 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                       ],
                     ),
                     const SizedBox(height: 14),
-
-                    // 2. Portada del álbum adaptable al ancho del panel
                     Center(
                       child: SongCoverWidget(
                         song: song,
@@ -373,8 +379,6 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                       ),
                     ),
                     const SizedBox(height: 16),
-
-                    // 3. Nombre de la canción y álbum
                     Text(
                       song.title,
                       maxLines: 2,
@@ -395,8 +399,6 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                       style: const TextStyle(color: Colors.grey, fontSize: 13),
                     ),
                     const SizedBox(height: 16),
-
-                    // 4. Tarjeta del Artista con su foto
                     InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () => widget.onOpenArtist(song.artist),
@@ -419,9 +421,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
-                                    'ARTISTA',
-                                    style: TextStyle(
+                                  Text(
+                                    AppStrings.t(lang, 'artist_upper'),
+                                    style: const TextStyle(
                                       color: Colors.grey,
                                       fontSize: 10,
                                       fontWeight: FontWeight.bold,
@@ -448,12 +450,8 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                       ),
                     ),
                     const SizedBox(height: 14),
-
-                    // 5. Recuadro compacto de Letra sincronizada con botón para ampliar
-                    _buildMiniLyricsCard(song),
+                    _buildMiniLyricsCard(song, accent, lang),
                     const SizedBox(height: 14),
-
-                    // 6. Próxima canción en la cola
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -466,12 +464,12 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                         children: [
                           Row(
                             children: [
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  'Siguiente en la cola',
+                                  AppStrings.t(lang, 'next_in_queue'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
+                                  style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 13,
                                     color: Colors.white,
@@ -481,10 +479,10 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                               const SizedBox(width: 6),
                               InkWell(
                                 onTap: () => showQueueView(context),
-                                child: const Text(
-                                  'Abrir cola',
+                                child: Text(
+                                  AppStrings.t(lang, 'open_queue'),
                                   style: TextStyle(
-                                    color: Color(0xFF1DB954),
+                                    color: accent,
                                     fontSize: 11,
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -494,9 +492,9 @@ class _NowPlayingPanelState extends ConsumerState<NowPlayingPanel> {
                           ),
                           const SizedBox(height: 10),
                           if (nextSong == null)
-                            const Text(
-                              'No hay más canciones en la cola.',
-                              style: TextStyle(color: Colors.grey, fontSize: 12),
+                            Text(
+                              AppStrings.t(lang, 'no_more_in_queue'),
+                              style: const TextStyle(color: Colors.grey, fontSize: 12),
                             )
                           else
                             InkWell(

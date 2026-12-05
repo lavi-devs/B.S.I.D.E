@@ -1,6 +1,10 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/database.dart';
+import '../services/app_localizations.dart';
+import '../services/app_settings_service.dart';
+import '../state/providers.dart';
 import 'cover_widgets.dart';
 
 enum HomeSectionType { playlists, albums, artists, recents }
@@ -35,7 +39,7 @@ class _ArtistSummary {
   });
 }
 
-class HomeHubView extends StatelessWidget {
+class HomeHubView extends ConsumerWidget {
   final List<Playlist> playlists;
   final PlaylistSongsMap playlistSongsMap;
   final List<Song> allSongs;
@@ -152,6 +156,7 @@ class HomeHubView extends StatelessWidget {
     required List<_AlbumSummary> albums,
     required List<_ArtistSummary> artists,
     required List<Song> recents,
+    required AppLanguage lang,
   }) {
     final String title;
     final int itemCount;
@@ -159,24 +164,24 @@ class HomeHubView extends StatelessWidget {
 
     switch (section) {
       case HomeSectionType.playlists:
-        title = 'Tus playlists';
+        title = AppStrings.t(lang, 'your_playlists');
         itemCount = playlists.length;
-        emptyMessage = 'Aún no tienes playlists creadas o importadas.';
+        emptyMessage = AppStrings.t(lang, 'empty_playlists_grid');
         break;
       case HomeSectionType.albums:
-        title = 'Tus álbumes';
+        title = AppStrings.t(lang, 'your_albums');
         itemCount = albums.length;
-        emptyMessage = 'Aún no hay álbumes disponibles.';
+        emptyMessage = AppStrings.t(lang, 'empty_albums_grid');
         break;
       case HomeSectionType.artists:
-        title = 'Tus artistas';
+        title = AppStrings.t(lang, 'your_artists');
         itemCount = artists.length;
-        emptyMessage = 'Aún no hay artistas disponibles.';
+        emptyMessage = AppStrings.t(lang, 'empty_artists_grid');
         break;
       case HomeSectionType.recents:
-        title = 'Recientes';
+        title = AppStrings.t(lang, 'recents');
         itemCount = recents.length;
-        emptyMessage = 'Aún no has reproducido canciones recientes.';
+        emptyMessage = AppStrings.t(lang, 'empty_recents_grid');
         break;
     }
 
@@ -194,7 +199,7 @@ class HomeHubView extends StatelessWidget {
           Row(
             children: [
               IconButton(
-                tooltip: 'Volver al Inicio',
+                tooltip: AppStrings.t(lang, 'back_to_home'),
                 icon: const Icon(Icons.arrow_back, color: Colors.white),
                 onPressed: () => onSectionChanged(null),
               ),
@@ -256,8 +261,7 @@ class HomeHubView extends StatelessWidget {
                                   borderRadius: 8,
                                 ),
                                 title: pl.name,
-                                subtitle:
-                                    '${plSongs.length} ${plSongs.length == 1 ? 'canción' : 'canciones'}',
+                                subtitle: AppStrings.songCount(lang, plSongs.length),
                               );
 
                             case HomeSectionType.albums:
@@ -288,7 +292,7 @@ class HomeHubView extends StatelessWidget {
                                   size: coverSize,
                                 ),
                                 title: artist.name,
-                                subtitle: 'Artista',
+                                subtitle: AppStrings.t(lang, 'artist'),
                               );
 
                             case HomeSectionType.recents:
@@ -316,151 +320,165 @@ class HomeHubView extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
     final albums = _buildAlbums();
     final artists = _buildArtists();
     final recents = _buildRecents(showAll: expandedSection == HomeSectionType.recents);
 
-    if (expandedSection != null) {
-      return _buildExpandedGrid(
-        section: expandedSection!,
-        albums: albums,
-        artists: artists,
-        recents: recents,
-      );
-    }
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final lang = settings.language;
 
-    final cardWidth = isMobile ? 132.0 : 154.0;
+        if (expandedSection != null) {
+          return _buildExpandedGrid(
+            section: expandedSection!,
+            albums: albums,
+            artists: artists,
+            recents: recents,
+            lang: lang,
+          );
+        }
 
-    return Container(
-      color: const Color(0xFF121212),
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(
-          isMobile ? 14 : 24,
-          isMobile ? 12 : 20,
-          isMobile ? 14 : 24,
-          28,
-        ),
-        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        children: [
-          if (!isMobile)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 18),
-              child: Text(
-                'Inicio',
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-              ),
+        final cardWidth = isMobile ? 132.0 : 154.0;
+        final showAllLabel = AppStrings.t(lang, 'show_all');
+
+        return Container(
+          color: const Color(0xFF121212),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              isMobile ? 14 : 24,
+              isMobile ? 12 : 20,
+              isMobile ? 14 : 24,
+              28,
             ),
-
-          // 1. Tus playlists
-          _HorizontalMediaSection(
-            title: 'Tus playlists',
-            emptyMessage: 'Crea o importa una playlist desde el menú izquierdo.',
-            itemCount: playlists.length,
-            sectionHeight: cardWidth + 58,
-            onShowAll: playlists.isEmpty
-                ? null
-                : () => onSectionChanged(HomeSectionType.playlists),
-            itemBuilder: (context, idx) {
-              final pl = playlists[idx];
-              final plSongs = playlistSongsMap[pl.id] ?? const [];
-              return _MediaCard(
-                width: cardWidth,
-                onTap: () => onOpenPlaylist(pl),
-                cover: PlaylistCoverWidget(
-                  customCoverPath: pl.customCoverPath,
-                  songs: plSongs,
-                  size: cardWidth - 20,
-                  borderRadius: 8,
+            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+            children: [
+              if (!isMobile)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  child: Text(
+                    AppStrings.t(lang, 'home'),
+                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                  ),
                 ),
-                title: pl.name,
-                subtitle: '${plSongs.length} ${plSongs.length == 1 ? 'canción' : 'canciones'}',
-              );
-            },
+
+              // 1. Tus playlists
+              _HorizontalMediaSection(
+                title: AppStrings.t(lang, 'your_playlists'),
+                emptyMessage: AppStrings.t(lang, 'empty_playlists_home'),
+                showAllLabel: showAllLabel,
+                itemCount: playlists.length,
+                sectionHeight: cardWidth + 58,
+                onShowAll: playlists.isEmpty
+                    ? null
+                    : () => onSectionChanged(HomeSectionType.playlists),
+                itemBuilder: (context, idx) {
+                  final pl = playlists[idx];
+                  final plSongs = playlistSongsMap[pl.id] ?? const [];
+                  return _MediaCard(
+                    width: cardWidth,
+                    onTap: () => onOpenPlaylist(pl),
+                    cover: PlaylistCoverWidget(
+                      customCoverPath: pl.customCoverPath,
+                      songs: plSongs,
+                      size: cardWidth - 20,
+                      borderRadius: 8,
+                    ),
+                    title: pl.name,
+                    subtitle: AppStrings.songCount(lang, plSongs.length),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 24),
+
+              // 2. Tus álbumes
+              _HorizontalMediaSection(
+                title: AppStrings.t(lang, 'your_albums'),
+                emptyMessage: AppStrings.t(lang, 'empty_albums_home'),
+                showAllLabel: showAllLabel,
+                itemCount: albums.length,
+                sectionHeight: cardWidth + 58,
+                onShowAll:
+                    albums.isEmpty ? null : () => onSectionChanged(HomeSectionType.albums),
+                itemBuilder: (context, idx) {
+                  final album = albums[idx];
+                  return _MediaCard(
+                    width: cardWidth,
+                    onTap: () => onOpenAlbum(album.name),
+                    cover: SongCoverWidget(
+                      coverUrl: album.coverUrl,
+                      localCoverPath: album.localCoverPath,
+                      size: cardWidth - 20,
+                      borderRadius: 8,
+                      fallbackIcon: Icons.album,
+                    ),
+                    title: album.name,
+                    subtitle: album.artist,
+                  );
+                },
+              ),
+
+              const SizedBox(height: 24),
+
+              // 3. Tus artistas
+              _HorizontalMediaSection(
+                title: AppStrings.t(lang, 'your_artists'),
+                emptyMessage: AppStrings.t(lang, 'empty_artists_home'),
+                showAllLabel: showAllLabel,
+                itemCount: artists.length,
+                sectionHeight: cardWidth + 58,
+                onShowAll:
+                    artists.isEmpty ? null : () => onSectionChanged(HomeSectionType.artists),
+                itemBuilder: (context, idx) {
+                  final artist = artists[idx];
+                  return _MediaCard(
+                    width: cardWidth,
+                    centeredText: true,
+                    onTap: () => onOpenArtist(artist.name),
+                    cover: ArtistAvatarWidget(
+                      imageUrl: artist.imageUrl,
+                      fallbackCoverUrl: artist.fallbackCoverUrl,
+                      size: cardWidth - 20,
+                    ),
+                    title: artist.name,
+                    subtitle: AppStrings.t(lang, 'artist'),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 24),
+
+              // 4. Recientes
+              _HorizontalMediaSection(
+                title: AppStrings.t(lang, 'recents'),
+                emptyMessage: AppStrings.t(lang, 'empty_recents_home'),
+                showAllLabel: showAllLabel,
+                itemCount: recents.length,
+                sectionHeight: cardWidth + 58,
+                onShowAll:
+                    recents.isEmpty ? null : () => onSectionChanged(HomeSectionType.recents),
+                itemBuilder: (context, idx) {
+                  final song = recents[idx];
+                  return _MediaCard(
+                    width: cardWidth,
+                    onTap: () => onPlayRecentSong(song, recents),
+                    cover: SongCoverWidget(
+                      song: song,
+                      size: cardWidth - 20,
+                      borderRadius: 8,
+                    ),
+                    title: song.title,
+                    subtitle: song.artist,
+                  );
+                },
+              ),
+            ],
           ),
-
-          const SizedBox(height: 24),
-
-          // 2. Tus álbumes
-          _HorizontalMediaSection(
-            title: 'Tus álbumes',
-            emptyMessage: 'Tus álbumes aparecerán aquí a medida que se carguen los metadatos.',
-            itemCount: albums.length,
-            sectionHeight: cardWidth + 58,
-            onShowAll:
-                albums.isEmpty ? null : () => onSectionChanged(HomeSectionType.albums),
-            itemBuilder: (context, idx) {
-              final album = albums[idx];
-              return _MediaCard(
-                width: cardWidth,
-                onTap: () => onOpenAlbum(album.name),
-                cover: SongCoverWidget(
-                  coverUrl: album.coverUrl,
-                  localCoverPath: album.localCoverPath,
-                  size: cardWidth - 20,
-                  borderRadius: 8,
-                  fallbackIcon: Icons.album,
-                ),
-                title: album.name,
-                subtitle: album.artist,
-              );
-            },
-          ),
-
-          const SizedBox(height: 24),
-
-          // 3. Tus artistas
-          _HorizontalMediaSection(
-            title: 'Tus artistas',
-            emptyMessage: 'Añade música para ver tus artistas aquí.',
-            itemCount: artists.length,
-            sectionHeight: cardWidth + 58,
-            onShowAll:
-                artists.isEmpty ? null : () => onSectionChanged(HomeSectionType.artists),
-            itemBuilder: (context, idx) {
-              final artist = artists[idx];
-              return _MediaCard(
-                width: cardWidth,
-                centeredText: true,
-                onTap: () => onOpenArtist(artist.name),
-                cover: ArtistAvatarWidget(
-                  imageUrl: artist.imageUrl,
-                  fallbackCoverUrl: artist.fallbackCoverUrl,
-                  size: cardWidth - 20,
-                ),
-                title: artist.name,
-                subtitle: 'Artista',
-              );
-            },
-          ),
-
-          const SizedBox(height: 24),
-
-          // 4. Recientes
-          _HorizontalMediaSection(
-            title: 'Recientes',
-            emptyMessage: 'Reproduce canciones para ver tu historial reciente.',
-            itemCount: recents.length,
-            sectionHeight: cardWidth + 58,
-            onShowAll:
-                recents.isEmpty ? null : () => onSectionChanged(HomeSectionType.recents),
-            itemBuilder: (context, idx) {
-              final song = recents[idx];
-              return _MediaCard(
-                width: cardWidth,
-                onTap: () => onPlayRecentSong(song, recents),
-                cover: SongCoverWidget(
-                  song: song,
-                  size: cardWidth - 20,
-                  borderRadius: 8,
-                ),
-                title: song.title,
-                subtitle: song.artist,
-              );
-            },
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -468,6 +486,7 @@ class HomeHubView extends StatelessWidget {
 class _HorizontalMediaSection extends StatelessWidget {
   final String title;
   final String emptyMessage;
+  final String showAllLabel;
   final int itemCount;
   final double sectionHeight;
   final VoidCallback? onShowAll;
@@ -476,6 +495,7 @@ class _HorizontalMediaSection extends StatelessWidget {
   const _HorizontalMediaSection({
     required this.title,
     required this.emptyMessage,
+    required this.showAllLabel,
     required this.itemCount,
     required this.sectionHeight,
     required this.onShowAll,
@@ -504,9 +524,9 @@ class _HorizontalMediaSection extends StatelessWidget {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: onShowAll,
-                child: const Text(
-                  'Mostrar todo',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                child: Text(
+                  showAllLabel,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                 ),
               ),
           ],
