@@ -11,12 +11,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../data/database.dart';
 import 'app_settings_service.dart';
+import 'lyrics_service.dart';
 
 class DownloaderService extends ChangeNotifier {
   static const MethodChannel _androidYtDlpChannel = MethodChannel('mi_musica/yt_dlp');
 
   final AppDatabase _db;
   final AppSettingsService _settings;
+  final LyricsService _lyricsService;
 
   bool _isBatchDownloading = false;
   bool _cancelBatchRequested = false;
@@ -41,7 +43,7 @@ class DownloaderService extends ChangeNotifier {
 
   double getProgress(String songId) => _songProgress[songId] ?? 0.0;
 
-  DownloaderService(this._db, this._settings) {
+  DownloaderService(this._db, this._settings, this._lyricsService) {
     if (Platform.isAndroid) {
       _androidYtDlpChannel.setMethodCallHandler((call) async {
         if (call.method == 'onProgress') {
@@ -99,7 +101,6 @@ class DownloaderService extends ChangeNotifier {
     }
   }
 
-  /// Detecta la extensión real leyendo la cabecera del archivo descargado
   Future<String> _detectAudioExtension(File file) async {
     try {
       final header = await file.openRead(0, 12).expand((chunk) => chunk).toList();
@@ -119,7 +120,6 @@ class DownloaderService extends ChangeNotifier {
     return '.m4a';
   }
 
-  /// Limpia ruido de remaster/año pero conserva etiquetas clave (Edit, Live, Remix, Extended, Slowed...)
   String _buildYoutubeSearchTitle(String rawTitle) {
     var title = rawTitle.trim();
     title = title.replaceAll(
@@ -241,7 +241,6 @@ class DownloaderService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Borra el archivo previo de una canción y la descarga de nuevo con formato limpio
   Future<bool> redownloadSong(Song song) async {
     if (_activeDownloadFutures.containsKey(song.id)) return false;
 
@@ -270,6 +269,17 @@ class DownloaderService extends ChangeNotifier {
         _settings.addLog(
           'Descargas',
           'Descarga por lotes bloqueada: opción "Solo descargar por Wi-Fi" activa.',
+        );
+        return;
+      }
+    }
+
+    if (_settings.storageLimitEnabled) {
+      final usedBytes = await _settings.getDownloadsDirectoryBytes();
+      if (usedBytes >= _settings.storageLimitBytes) {
+        _settings.addLog(
+          'Almacenamiento',
+          'Límite de ${_settings.storageLimitGb.toStringAsFixed(1)} GB alcanzado.',
         );
         return;
       }
@@ -397,6 +407,17 @@ class DownloaderService extends ChangeNotifier {
         _settings.addLog(
           'Descargas',
           'No se descargó "${song.title}": solo se permiten descargas por Wi-Fi.',
+        );
+        return false;
+      }
+    }
+
+    if (_settings.storageLimitEnabled) {
+      final usedBytes = await _settings.getDownloadsDirectoryBytes();
+      if (usedBytes >= _settings.storageLimitBytes) {
+        _settings.addLog(
+          'Almacenamiento',
+          'Límite de ${_settings.storageLimitGb.toStringAsFixed(1)} GB alcanzado. No se descargó "${song.title}".',
         );
         return false;
       }
@@ -566,6 +587,17 @@ class DownloaderService extends ChangeNotifier {
         fileHash: hash,
         durationSeconds: finalDuration,
       );
+
+      // Descargar automáticamente la letra junto a la canción
+      if (_settings.autoFetchLyrics) {
+        final savedSong = await _db.getSongById(song.id) ?? song;
+        unawaited(
+          _lyricsService.getLyrics(savedSong).then((_) {}).catchError((e) {
+            debugPrint('No se pudo descargar letra para ${song.title}: $e');
+          }),
+        );
+      }
+
       return true;
     } catch (e) {
       debugPrint('Error en downloadSingleSong (${song.title}): $e');

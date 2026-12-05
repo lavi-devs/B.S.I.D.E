@@ -12,11 +12,13 @@ import 'queue_sheet.dart';
 class PlayerBar extends ConsumerWidget {
   final bool isLyricsOpen;
   final VoidCallback? onToggleLyrics;
+  final VoidCallback? onOpenContext;
 
   const PlayerBar({
     super.key,
     this.isLyricsOpen = false,
     this.onToggleLyrics,
+    this.onOpenContext,
   });
 
   String _formatDuration(Duration? d) {
@@ -31,6 +33,7 @@ class PlayerBar extends ConsumerWidget {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
     final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
+    final accent = Theme.of(context).colorScheme.primary;
 
     Song? resolveLiveSong(Song? raw) {
       if (raw == null) return null;
@@ -54,6 +57,7 @@ class PlayerBar extends ConsumerWidget {
                 song: song,
                 isLyricsOpen: isLyricsOpen,
                 onToggleLyrics: onToggleLyrics,
+                onOpenContext: onOpenContext,
               );
             }
 
@@ -119,8 +123,7 @@ class PlayerBar extends ConsumerWidget {
                               icon: Icon(
                                 Icons.shuffle,
                                 size: 22,
-                                color:
-                                    audioService.isShuffle ? const Color(0xFF1DB954) : Colors.grey,
+                                color: audioService.isShuffle ? accent : Colors.grey,
                               ),
                               onPressed: () => audioService.toggleShuffle(),
                             ),
@@ -136,7 +139,7 @@ class PlayerBar extends ConsumerWidget {
                                     ? Icons.pause_circle_filled
                                     : Icons.play_circle_filled,
                                 size: 42,
-                                color: const Color(0xFF1DB954),
+                                color: accent,
                               ),
                               onPressed: song == null ? null : () => audioService.togglePlayPause(),
                             ),
@@ -158,7 +161,7 @@ class PlayerBar extends ConsumerWidget {
                                     : Icons.repeat,
                                 size: 22,
                                 color: audioService.loopMode != LoopMode.off
-                                    ? const Color(0xFF1DB954)
+                                    ? accent
                                     : Colors.grey,
                               ),
                               onPressed: () => audioService.cycleLoopMode(),
@@ -195,7 +198,7 @@ class PlayerBar extends ConsumerWidget {
                                           const RoundSliderOverlayShape(overlayRadius: 12),
                                     ),
                                     child: Slider(
-                                      activeColor: const Color(0xFF1DB954),
+                                      activeColor: accent,
                                       inactiveColor: Colors.grey[800],
                                       value: currentSeconds,
                                       max: maxSeconds,
@@ -232,7 +235,7 @@ class PlayerBar extends ConsumerWidget {
                               isLyricsOpen ? Icons.lyrics : Icons.lyrics_outlined,
                               size: 21,
                               color: isLyricsOpen
-                                  ? const Color(0xFF1DB954)
+                                  ? accent
                                   : (song == null ? Colors.grey[700] : Colors.grey),
                             ),
                           ),
@@ -244,14 +247,14 @@ class PlayerBar extends ConsumerWidget {
                               onPressed: () => showQueueView(context),
                               icon: Badge(
                                 isLabelVisible: audioService.priorityQueue.isNotEmpty,
-                                backgroundColor: const Color(0xFF1DB954),
+                                backgroundColor: accent,
                                 textColor: Colors.black,
                                 label: Text('${audioService.priorityQueue.length}'),
                                 child: Icon(
                                   Icons.queue_music,
                                   size: 22,
                                   color: audioService.priorityQueue.isNotEmpty
-                                      ? const Color(0xFF1DB954)
+                                      ? accent
                                       : Colors.grey,
                                 ),
                               ),
@@ -294,11 +297,13 @@ class _MobileFloatingMiniPlayer extends ConsumerStatefulWidget {
   final Song? song;
   final bool isLyricsOpen;
   final VoidCallback? onToggleLyrics;
+  final VoidCallback? onOpenContext;
 
   const _MobileFloatingMiniPlayer({
     required this.song,
     required this.isLyricsOpen,
     this.onToggleLyrics,
+    this.onOpenContext,
   });
 
   @override
@@ -322,12 +327,14 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
       originRect: originRect,
       isLyricsOpen: widget.isLyricsOpen,
       onOpenLyrics: widget.onToggleLyrics,
+      onOpenContext: widget.onOpenContext,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final audioService = ref.watch(audioPlayerProvider);
+    final accent = Theme.of(context).colorScheme.primary;
     final song = widget.song;
 
     return Container(
@@ -369,7 +376,7 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                           ),
                           const SizedBox(width: 10),
 
-                          // 2. Nombre de la canción (con marquee progresivo) y artista debajo
+                          // 2. Nombre de la canción (marquee) y artista debajo
                           Expanded(
                             child: song == null
                                 ? const Text(
@@ -415,14 +422,14 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                             onPressed: () => showQueueView(context),
                             icon: Badge(
                               isLabelVisible: audioService.priorityQueue.isNotEmpty,
-                              backgroundColor: const Color(0xFF1DB954),
+                              backgroundColor: accent,
                               textColor: Colors.black,
                               label: Text('${audioService.priorityQueue.length}'),
                               child: Icon(
                                 Icons.queue_music,
                                 size: 22,
                                 color: audioService.priorityQueue.isNotEmpty
-                                    ? const Color(0xFF1DB954)
+                                    ? accent
                                     : Colors.white70,
                               ),
                             ),
@@ -461,7 +468,7 @@ class _MobileFloatingMiniPlayerState extends ConsumerState<_MobileFloatingMiniPl
                       ),
                     ),
 
-                    // Barra de duración no interactuable en la parte inferior del rectángulo
+                    // Barra de duración no interactuable en la parte inferior
                     IgnorePointer(
                       child: StreamBuilder<Duration>(
                         stream: audioService.player.positionStream,

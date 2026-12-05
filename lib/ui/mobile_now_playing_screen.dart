@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import '../data/database.dart';
+import '../services/app_localizations.dart';
 import '../services/sleep_timer_service.dart';
 import '../state/providers.dart';
 import 'cover_widgets.dart';
@@ -12,11 +13,13 @@ import 'queue_sheet.dart';
 class MobileNowPlayingScreen extends ConsumerWidget {
   final bool isLyricsOpen;
   final VoidCallback? onOpenLyrics;
+  final VoidCallback? onOpenContext;
 
   const MobileNowPlayingScreen({
     super.key,
     required this.isLyricsOpen,
     this.onOpenLyrics,
+    this.onOpenContext,
   });
 
   /// Abre la pantalla expandiendo visualmente el rectángulo del mini-reproductor
@@ -25,6 +28,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
     required Rect? originRect,
     required bool isLyricsOpen,
     VoidCallback? onOpenLyrics,
+    VoidCallback? onOpenContext,
   }) {
     return Navigator.of(context).push(
       PageRouteBuilder<void>(
@@ -36,6 +40,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
           return MobileNowPlayingScreen(
             isLyricsOpen: isLyricsOpen,
             onOpenLyrics: onOpenLyrics,
+            onOpenContext: onOpenContext,
           );
         },
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
@@ -117,6 +122,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
     SleepTimerService sleepTimer,
     bool hasSong,
   ) async {
+    final accent = Theme.of(context).colorScheme.primary;
     final presets = <({String label, Duration duration})>[
       (label: '5 minutos', duration: const Duration(minutes: 5)),
       (label: '10 minutos', duration: const Duration(minutes: 10)),
@@ -155,7 +161,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                       child: Row(
                         children: [
-                          const Icon(Icons.timer_outlined, color: Color(0xFF1DB954)),
+                          Icon(Icons.timer_outlined, color: accent),
                           const SizedBox(width: 10),
                           const Expanded(
                             child: Text(
@@ -171,15 +177,15 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF1DB954).withValues(alpha: 0.18),
+                                color: accent.withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
                                 sleepTimer.stopAtEndOfTrack
                                     ? 'Fin de pista'
                                     : sleepTimer.shortLabel,
-                                style: const TextStyle(
-                                  color: Color(0xFF1DB954),
+                                style: TextStyle(
+                                  color: accent,
                                   fontWeight: FontWeight.bold,
                                   fontSize: 12,
                                 ),
@@ -240,10 +246,10 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                         },
                       ),
                     ListTile(
-                      leading: const Icon(Icons.edit_outlined, color: Color(0xFF1DB954), size: 20),
-                      title: const Text(
+                      leading: Icon(Icons.edit_outlined, color: accent, size: 20),
+                      title: Text(
                         'Tiempo personalizado...',
-                        style: TextStyle(color: Color(0xFF1DB954), fontWeight: FontWeight.w600),
+                        style: TextStyle(color: accent, fontWeight: FontWeight.w600),
                       ),
                       onTap: () async {
                         Navigator.pop(sheetCtx);
@@ -265,18 +271,31 @@ class MobileNowPlayingScreen extends ConsumerWidget {
     SleepTimerService sleepTimer,
   ) async {
     final controller = TextEditingController();
+    final accent = Theme.of(context).colorScheme.primary;
+
+    void submit(BuildContext dialogCtx) {
+      final parsed = int.tryParse(controller.text.trim());
+      if (parsed != null && parsed > 0) {
+        Navigator.pop(dialogCtx, parsed);
+      }
+    }
+
     final minutes = await showDialog<int>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
         backgroundColor: const Color(0xFF282828),
         title: const Text('Temporizador personalizado'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            hintText: 'Minutos (ej. 20)',
-            suffixText: 'min',
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => submit(dialogCtx),
+            decoration: const InputDecoration(
+              hintText: 'Minutos (ej. 20)',
+              suffixText: 'min',
+            ),
           ),
         ),
         actions: [
@@ -286,15 +305,10 @@ class MobileNowPlayingScreen extends ConsumerWidget {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
+              backgroundColor: accent,
               foregroundColor: Colors.black,
             ),
-            onPressed: () {
-              final parsed = int.tryParse(controller.text.trim());
-              if (parsed != null && parsed > 0) {
-                Navigator.pop(dialogCtx, parsed);
-              }
-            },
+            onPressed: () => submit(dialogCtx),
             child: const Text('Activar'),
           ),
         ],
@@ -319,7 +333,9 @@ class MobileNowPlayingScreen extends ConsumerWidget {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
     final sleepTimer = ref.watch(sleepTimerProvider);
+    final settings = ref.watch(appSettingsProvider);
     final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
+    final accent = Theme.of(context).colorScheme.primary;
 
     Song? resolveLiveSong(Song? raw) {
       if (raw == null) return null;
@@ -329,7 +345,11 @@ class MobileNowPlayingScreen extends ConsumerWidget {
       return raw;
     }
 
+    final topGradient = Color.lerp(const Color(0xFF121212), accent, 0.24)!;
+    final midGradient = Color.lerp(const Color(0xFF121212), accent, 0.08)!;
+
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor: Colors.transparent,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
@@ -339,23 +359,24 @@ class MobileNowPlayingScreen extends ConsumerWidget {
           }
         },
         child: Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Color(0xFF1F3B2C),
-                Color(0xFF141E18),
-                Color(0xFF121212),
+                topGradient,
+                midGradient,
+                const Color(0xFF121212),
               ],
-              stops: [0.0, 0.42, 1.0],
+              stops: const [0.0, 0.42, 1.0],
             ),
           ),
           child: SafeArea(
             child: ListenableBuilder(
-              listenable: Listenable.merge([audioService, sleepTimer]),
+              listenable: Listenable.merge([audioService, sleepTimer, settings]),
               builder: (context, _) {
                 final song = resolveLiveSong(audioService.currentSong);
+                final lang = settings.language;
 
                 return LayoutBuilder(
                   builder: (context, constraints) {
@@ -371,7 +392,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                       padding: const EdgeInsets.fromLTRB(24, 6, 24, 18),
                       child: Column(
                         children: [
-                          // Barra superior: bajar + contexto de reproducción
+                          // Barra superior: bajar + contexto de reproducción clicable
                           Row(
                             children: [
                               IconButton(
@@ -384,30 +405,59 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                 onPressed: () => Navigator.of(context).maybePop(),
                               ),
                               Expanded(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Text(
-                                      'REPRODUCIENDO DESDE',
-                                      style: TextStyle(
-                                        color: Colors.white60,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 1.0,
-                                      ),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: onOpenContext == null
+                                      ? null
+                                      : () {
+                                          Navigator.of(context).pop();
+                                          onOpenContext!();
+                                        },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                      horizontal: 8,
                                     ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      audioService.currentContextName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          AppStrings.t(lang, 'playing_from'),
+                                          style: const TextStyle(
+                                            color: Colors.white60,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 1.0,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                audioService.currentContextName,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                            if (onOpenContext != null)
+                                              const Icon(
+                                                Icons.chevron_right,
+                                                size: 16,
+                                                color: Colors.white70,
+                                              ),
+                                          ],
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 48),
@@ -437,7 +487,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
 
                           const Spacer(flex: 2),
 
-                          // 2. Título de la canción (con marquee progresivo) y artista debajo
+                          // 2. Título de la canción (marquee) y artista debajo
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Column(
@@ -468,7 +518,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
 
                           const SizedBox(height: 16),
 
-                          // 3. Barra de progreso interactiva + tiempos
+                          // 3. Barra de progreso interactiva + controles
                           StreamBuilder<Duration>(
                             stream: audioService.player.positionStream,
                             builder: (context, snapshot) {
@@ -546,7 +596,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                           Icons.shuffle,
                                           size: 25,
                                           color: audioService.isShuffle
-                                              ? const Color(0xFF1DB954)
+                                              ? accent
                                               : Colors.white70,
                                         ),
                                         onPressed: () => audioService.toggleShuffle(),
@@ -608,7 +658,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                               : Icons.repeat,
                                           size: 25,
                                           color: audioService.loopMode != LoopMode.off
-                                              ? const Color(0xFF1DB954)
+                                              ? accent
                                               : Colors.white70,
                                         ),
                                         onPressed: () => audioService.cycleLoopMode(),
@@ -618,7 +668,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
 
                                   const SizedBox(height: 14),
 
-                                  // 5. Botones inferiores (más pequeños):
+                                  // 5. Botones inferiores:
                                   // Letra, -30s, Cola, +30s, Temporizador
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -628,9 +678,8 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         icon: isLyricsOpen
                                             ? Icons.lyrics
                                             : Icons.lyrics_outlined,
-                                        color: isLyricsOpen
-                                            ? const Color(0xFF1DB954)
-                                            : Colors.white70,
+                                        color: isLyricsOpen ? accent : Colors.white70,
+                                        accent: accent,
                                         onPressed: song == null
                                             ? null
                                             : () {
@@ -644,6 +693,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         tooltip: 'Retroceder 30 segundos',
                                         icon: Icons.replay_30_rounded,
                                         color: Colors.white70,
+                                        accent: accent,
                                         onPressed: song == null
                                             ? null
                                             : () {
@@ -658,8 +708,9 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         tooltip: 'Cola de reproducción',
                                         icon: Icons.queue_music,
                                         color: audioService.priorityQueue.isNotEmpty
-                                            ? const Color(0xFF1DB954)
+                                            ? accent
                                             : Colors.white70,
+                                        accent: accent,
                                         badgeCount: audioService.priorityQueue.length,
                                         onPressed: () => showQueueView(context),
                                       ),
@@ -667,6 +718,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         tooltip: 'Avanzar 30 segundos',
                                         icon: Icons.forward_30_rounded,
                                         color: Colors.white70,
+                                        accent: accent,
                                         onPressed: song == null
                                             ? null
                                             : () {
@@ -684,9 +736,8 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         icon: sleepTimer.isActive
                                             ? Icons.timer
                                             : Icons.timer_outlined,
-                                        color: sleepTimer.isActive
-                                            ? const Color(0xFF1DB954)
-                                            : Colors.white70,
+                                        color: sleepTimer.isActive ? accent : Colors.white70,
+                                        accent: accent,
                                         subLabel:
                                             sleepTimer.isActive ? sleepTimer.shortLabel : null,
                                         onPressed: () => _showSleepTimerSheet(
@@ -719,6 +770,7 @@ class _SecondaryActionButton extends StatelessWidget {
   final String tooltip;
   final IconData icon;
   final Color color;
+  final Color accent;
   final VoidCallback? onPressed;
   final int badgeCount;
   final String? subLabel;
@@ -727,6 +779,7 @@ class _SecondaryActionButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.color,
+    required this.accent,
     required this.onPressed,
     this.badgeCount = 0,
     this.subLabel,
@@ -742,7 +795,7 @@ class _SecondaryActionButton extends StatelessWidget {
 
     if (badgeCount > 0) {
       iconWidget = Badge(
-        backgroundColor: const Color(0xFF1DB954),
+        backgroundColor: accent,
         textColor: Colors.black,
         label: Text('$badgeCount'),
         child: iconWidget,
@@ -768,8 +821,8 @@ class _SecondaryActionButton extends StatelessWidget {
               subLabel!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFF1DB954),
+              style: TextStyle(
+                color: accent,
                 fontSize: 9.5,
                 fontWeight: FontWeight.bold,
               ),

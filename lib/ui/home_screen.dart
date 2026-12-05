@@ -11,6 +11,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:uuid/uuid.dart';
 import '../data/database.dart';
+import '../services/app_localizations.dart';
+import '../services/app_settings_service.dart';
+import '../services/audio_player_service.dart';
 import '../services/downloader_service.dart';
 import '../services/online_search_service.dart';
 import '../state/providers.dart';
@@ -124,12 +127,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   String? _selectedArtistName;
   OnlineCollectionTarget? _onlineTarget;
 
-  // Estilo visual y carpetas del menú lateral izquierdo
   PlaylistSidebarViewMode _playlistViewMode = PlaylistSidebarViewMode.list;
   final Set<String> _expandedFolderIds = {};
   String? _openedGridFolderId;
 
-  // Historial de navegación (para botones laterales del ratón en Windows y botón Atrás en Android)
   final List<_NavEntry> _backStack = [];
   final List<_NavEntry> _forwardStack = [];
 
@@ -149,13 +150,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   bool _isSmoothScrolling = false;
   int _smoothScrollToken = 0;
 
+  Color get _accent => Theme.of(context).colorScheme.primary;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await ref.read(databaseProvider).relinkCloudSongsWithLocal();
-      unawaited(ref.read(metadataServiceProvider).enrichMissingMetadata());
+      final settings = ref.read(appSettingsProvider);
+      if (settings.autoEnrichMetadata) {
+        unawaited(ref.read(metadataServiceProvider).enrichMissingMetadata());
+      }
 
       _playerErrorSub = ref.read(audioPlayerProvider).errorStream.listen((message) {
         if (!mounted) return;
@@ -406,6 +412,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  void _openCurrentPlaybackContext(List<Playlist> allPlaylists) {
+    final audio = ref.read(audioPlayerProvider);
+    final id = audio.currentContextId;
+
+    switch (audio.currentContextType) {
+      case PlaybackContextType.playlist:
+        if (id != null && allPlaylists.any((p) => p.id == id)) {
+          _navigateTo(_NavEntry(view: SelectedView.playlist, playlistId: id));
+          return;
+        }
+        break;
+      case PlaybackContextType.album:
+        if (id != null && id.isNotEmpty) {
+          _openAlbum(id);
+          return;
+        }
+        break;
+      case PlaybackContextType.artist:
+        if (id != null && id.isNotEmpty) {
+          _openArtist(id);
+          return;
+        }
+        break;
+      case PlaybackContextType.search:
+        _openSearch(requestFocus: false);
+        return;
+      case PlaybackContextType.recents:
+        _openHomeSection(HomeSectionType.recents);
+        return;
+      case PlaybackContextType.onlineDetail:
+        if (_onlineTarget != null) {
+          _openOnlineCollection(_onlineTarget!);
+          return;
+        }
+        break;
+      case PlaybackContextType.library:
+        break;
+    }
+
+    for (final pl in allPlaylists) {
+      if (pl.name == audio.currentContextName) {
+        _openPlaylist(pl);
+        return;
+      }
+    }
+    _navigateTo(const _NavEntry(view: SelectedView.library));
+  }
+
   Future<Song> _ensureOnlineTrackInDb(OnlineTrack track) async {
     final db = ref.read(databaseProvider);
     final existing = await db.findMatchingSong(
@@ -453,9 +507,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<void> _downloadOnlineTrack(OnlineTrack track) async {
     final song = await _ensureOnlineTrackInDb(track);
     if (_isSongLocal(song)) {
-      await ref
-          .read(audioPlayerProvider)
-          .playSong(song, currentQueue: [song], contextName: 'Búsqueda');
+      await ref.read(audioPlayerProvider).playSong(
+            song,
+            currentQueue: [song],
+            contextName: 'Búsqueda',
+            contextType: PlaybackContextType.search,
+          );
       return;
     }
     _showTimedSnackBar('Descargando: ${song.title}...');
@@ -500,7 +557,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       duration: const Duration(seconds: 3),
       action: SnackBarAction(
         label: 'Abrir',
-        textColor: const Color(0xFF1DB954),
+        textColor: _accent,
         onPressed: () {
           _navigateTo(_NavEntry(view: SelectedView.playlist, playlistId: playlistId));
         },
@@ -596,7 +653,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         'Añadida a la cola: ${song.title}',
         action: SnackBarAction(
           label: 'Ver cola',
-          textColor: const Color(0xFF1DB954),
+          textColor: _accent,
           onPressed: () => showQueueView(context),
         ),
       );
@@ -625,7 +682,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       duration: const Duration(seconds: 3),
       action: SnackBarAction(
         label: 'Ver cola',
-        textColor: const Color(0xFF1DB954),
+        textColor: _accent,
         onPressed: () => showQueueView(context),
       ),
     );
@@ -636,7 +693,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     try {
       final count = await ref.read(localScannerProvider).pickAndScanFolder();
       final linked = await ref.read(databaseProvider).relinkCloudSongsWithLocal();
-      unawaited(ref.read(metadataServiceProvider).enrichMissingMetadata());
+      if (ref.read(appSettingsProvider).autoEnrichMetadata) {
+        unawaited(ref.read(metadataServiceProvider).enrichMissingMetadata());
+      }
       _showTimedSnackBar(
         linked > 0
             ? 'Se importaron $count canciones locales y se vincularon $linked con tus playlists'
@@ -650,6 +709,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Future<void> _showCreatePlaylistDialog() async {
     final nameController = TextEditingController();
+    final accent = _accent;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -669,7 +729,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
+              backgroundColor: accent,
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.pop(ctx, true),
@@ -693,6 +753,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Future<String?> _showCreateFolderDialog() async {
     final nameController = TextEditingController();
+    final accent = _accent;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -712,7 +773,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
+              backgroundColor: accent,
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.pop(ctx, true),
@@ -739,6 +800,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Future<void> _showRenameFolderDialog(PlaylistFolder folder) async {
     final nameController = TextEditingController(text: folder.name);
+    final accent = _accent;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -756,7 +818,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
+              backgroundColor: accent,
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.pop(ctx, true),
@@ -871,6 +933,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       return;
     }
 
+    final accent = _accent;
     await showDialog(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -892,7 +955,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             },
             child: Row(
               children: [
-                const Icon(Icons.queue_music, color: Color(0xFF1DB954)),
+                Icon(Icons.queue_music, color: accent),
                 const SizedBox(width: 12),
                 Expanded(child: Text(target.name)),
               ],
@@ -907,6 +970,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required Playlist playlist,
     required List<PlaylistFolder> folders,
   }) async {
+    final accent = _accent;
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -932,19 +996,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 children: [
                   Icon(
                     Icons.folder,
-                    color: isCurrent ? const Color(0xFF1DB954) : Colors.white70,
+                    color: isCurrent ? accent : Colors.white70,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       folder.name,
                       style: TextStyle(
-                        color: isCurrent ? const Color(0xFF1DB954) : Colors.white,
+                        color: isCurrent ? accent : Colors.white,
                         fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
                       ),
                     ),
                   ),
-                  if (isCurrent) const Icon(Icons.check, size: 18, color: Color(0xFF1DB954)),
+                  if (isCurrent) Icon(Icons.check, size: 18, color: accent),
                 ],
               ),
             );
@@ -952,14 +1016,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           const Divider(color: Color(0xFF3E3E3E)),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, '__NEW__'),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.create_new_folder_outlined, color: Color(0xFF1DB954)),
-                SizedBox(width: 12),
+                Icon(Icons.create_new_folder_outlined, color: accent),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'Crear nueva carpeta...',
-                    style: TextStyle(color: Color(0xFF1DB954), fontWeight: FontWeight.w600),
+                    style: TextStyle(color: accent, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -997,6 +1061,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required List<PlaylistFolder> allFolders,
   }) async {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final accent = _accent;
 
     final action = await showMenu<String>(
       context: context,
@@ -1005,18 +1070,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         globalPosition & const Size(40, 40),
         Offset.zero & overlay.size,
       ),
-      items: const [
+      items: [
         PopupMenuItem(
           value: 'add_to_queue',
           child: Row(
             children: [
-              Icon(Icons.add_to_queue, size: 18, color: Color(0xFF1DB954)),
-              SizedBox(width: 10),
-              Text('Añadir a la cola'),
+              Icon(Icons.add_to_queue, size: 18, color: accent),
+              const SizedBox(width: 10),
+              const Text('Añadir a la cola'),
             ],
           ),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: 'add_to_playlist',
           child: Row(
             children: [
@@ -1026,7 +1091,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ],
           ),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: 'move_to_folder',
           child: Row(
             children: [
@@ -1036,8 +1101,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ],
           ),
         ),
-        PopupMenuDivider(height: 8),
-        PopupMenuItem(
+        const PopupMenuDivider(height: 8),
+        const PopupMenuItem(
           value: 'delete_playlist',
           child: Row(
             children: [
@@ -1072,6 +1137,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Future<void> _showRenamePlaylistDialog(Playlist pl) async {
     final nameController = TextEditingController(text: pl.name);
+    final accent = _accent;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1089,7 +1155,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
+              backgroundColor: accent,
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.pop(ctx, true),
@@ -1108,6 +1174,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   Future<void> _editPlaylistCover(Playlist pl) async {
+    final accent = _accent;
     if (pl.customCoverPath != null && pl.customCoverPath!.isNotEmpty) {
       final choice = await showDialog<String>(
         context: context,
@@ -1117,11 +1184,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           children: [
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, 'pick'),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.image, color: Color(0xFF1DB954)),
-                  SizedBox(width: 12),
-                  Text('Elegir nueva imagen'),
+                  Icon(Icons.image, color: accent),
+                  const SizedBox(width: 12),
+                  const Text('Elegir nueva imagen'),
                 ],
               ),
             ),
@@ -1286,6 +1353,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<void> _showImportPlaylistDialog() async {
     final urlController = TextEditingController();
     final nameController = TextEditingController();
+    final accent = _accent;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1322,7 +1390,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
+              backgroundColor: accent,
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.pop(ctx, true),
@@ -1358,6 +1426,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       return;
     }
 
+    final accent = _accent;
     await showDialog(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -1372,7 +1441,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             },
             child: Row(
               children: [
-                const Icon(Icons.queue_music, color: Color(0xFF1DB954)),
+                Icon(Icons.queue_music, color: accent),
                 const SizedBox(width: 12),
                 Expanded(child: Text(pl.name)),
               ],
@@ -1393,6 +1462,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final downloader = ref.read(downloaderProvider);
     final audioService = ref.read(audioPlayerProvider);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final accent = _accent;
 
     final action = await showMenu<String>(
       context: context,
@@ -1409,7 +1479,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               Icon(
                 Icons.add_to_queue,
                 size: 18,
-                color: isLocal ? const Color(0xFF1DB954) : Colors.grey,
+                color: isLocal ? accent : Colors.grey,
               ),
               const SizedBox(width: 10),
               Text(
@@ -1441,13 +1511,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
         ),
         if (!isLocal && !isDownloading)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'download',
             child: Row(
               children: [
-                Icon(Icons.download, size: 18, color: Color(0xFF1DB954)),
-                SizedBox(width: 10),
-                Text('Descargar ahora'),
+                Icon(Icons.download, size: 18, color: accent),
+                const SizedBox(width: 10),
+                const Text('Descargar ahora'),
               ],
             ),
           ),
@@ -1664,6 +1734,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Widget _buildStatusFilterBar(List<Song> currentSongs) {
     final localCount = currentSongs.where(_isSongLocal).length;
     final pendingCount = currentSongs.length - localCount;
+    final accent = _accent;
 
     Widget buildChip({
       required StatusFilter filter,
@@ -1685,10 +1756,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF1DB954) : const Color(0xFF242424),
+            color: selected ? accent : const Color(0xFF242424),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: selected ? const Color(0xFF1DB954) : const Color(0xFF333333),
+              color: selected ? accent : const Color(0xFF333333),
               width: 1,
             ),
           ),
@@ -1734,7 +1805,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               label: 'En dispositivo',
               count: localCount,
               icon: Icons.check_circle,
-              activeIconColor: const Color(0xFF1DB954),
+              activeIconColor: accent,
             ),
             const SizedBox(width: 8),
             buildChip(
@@ -1922,7 +1993,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
-  String _resolveHeaderTitle(Playlist? activePlaylist) {
+  String _resolveHeaderTitle(Playlist? activePlaylist, AppLanguage lang) {
     switch (_currentView) {
       case SelectedView.home:
         switch (_expandedHomeSection) {
@@ -1935,16 +2006,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           case HomeSectionType.recents:
             return 'Recientes';
           case null:
-            return 'Inicio';
+            return AppStrings.t(lang, 'home');
         }
       case SelectedView.search:
-        return 'Buscar';
+        return AppStrings.t(lang, 'search');
       case SelectedView.onlineDetail:
         return _onlineTarget?.title ?? 'Explorar';
       case SelectedView.lyrics:
-        return 'Letra';
+        return AppStrings.t(lang, 'lyrics');
       case SelectedView.settings:
-        return 'Ajustes';
+        return AppStrings.t(lang, 'settings');
       case SelectedView.playlist:
         return activePlaylist?.name ?? 'Playlist';
       case SelectedView.album:
@@ -1952,7 +2023,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       case SelectedView.artist:
         return _selectedArtistName ?? 'Artista';
       case SelectedView.library:
-        return 'Biblioteca Local';
+        return AppStrings.t(lang, 'local_library');
     }
   }
 
@@ -1966,6 +2037,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }) {
     final isSelected =
         _currentView == SelectedView.playlist && _selectedPlaylistId == pl.id;
+    final accent = _accent;
 
     return Padding(
       padding: EdgeInsets.only(left: indented ? 16 : 0, bottom: 4),
@@ -2020,7 +2092,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: isSelected ? const Color(0xFF1DB954) : Colors.white,
+                            color: isSelected ? accent : Colors.white,
                             fontSize: indented ? 13.5 : 14.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -2049,6 +2121,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required List<Playlist> folderPlaylists,
     required bool isExpanded,
   }) {
+    final accent = _accent;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: GestureDetector(
@@ -2094,7 +2168,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     alignment: Alignment.center,
                     child: Icon(
                       isExpanded ? Icons.folder_open : Icons.folder,
-                      color: const Color(0xFF1DB954),
+                      color: accent,
                       size: 26,
                     ),
                   ),
@@ -2147,6 +2221,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }) {
     final isSelected =
         _currentView == SelectedView.playlist && _selectedPlaylistId == pl.id;
+    final accent = _accent;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2181,9 +2256,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(8),
-                  border: isSelected
-                      ? Border.all(color: const Color(0xFF1DB954), width: 2)
-                      : null,
+                  border: isSelected ? Border.all(color: accent, width: 2) : null,
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(isSelected ? 6 : 8),
@@ -2220,7 +2293,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: isSelected ? const Color(0xFF1DB954) : Colors.white,
+                            color: isSelected ? accent : Colors.white,
                             fontWeight: FontWeight.bold,
                             fontSize: 12.5,
                             height: 1.15,
@@ -2249,6 +2322,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required PlaylistFolder folder,
     required List<Playlist> folderPlaylists,
   }) {
+    final accent = _accent;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapDown: (details) {
@@ -2281,11 +2356,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ),
                   ),
                   alignment: Alignment.center,
-                  child: const Padding(
-                    padding: EdgeInsets.only(bottom: 16),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
                     child: Icon(
                       Icons.folder,
-                      color: Color(0xFF1DB954),
+                      color: accent,
                       size: 40,
                     ),
                   ),
@@ -2339,6 +2414,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required PlaylistSongsMap playlistSongsMap,
     required bool isDrawer,
   }) {
+    final accent = _accent;
+
     if (playlists.isEmpty && folders.isEmpty) {
       return const Text(
         'Sin playlists aún.\nPulsa Crear o Importar.',
@@ -2384,7 +2461,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   children: [
                     const Icon(Icons.arrow_back, size: 17, color: Colors.white70),
                     const SizedBox(width: 6),
-                    const Icon(Icons.folder_open, size: 17, color: Color(0xFF1DB954)),
+                    Icon(Icons.folder_open, size: 17, color: accent),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -2535,8 +2612,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     PlaylistSongsMap playlistSongsMap, {
     required bool isDrawer,
     required double width,
+    required AppLanguage lang,
   }) {
     final isImportBusy = _isScanning || _isImporting;
+    final accent = _accent;
 
     return Container(
       width: width,
@@ -2548,7 +2627,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           children: [
             Row(
               children: [
-                const Icon(Icons.library_music, color: Color(0xFF1DB954), size: 30),
+                Icon(Icons.library_music, color: accent, size: 30),
                 const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
@@ -2560,12 +2639,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ),
                 if (Platform.isAndroid)
                   IconButton(
-                    tooltip: 'Ajustes',
+                    tooltip: AppStrings.t(lang, 'settings'),
                     icon: Icon(
                       Icons.settings,
-                      color: _currentView == SelectedView.settings
-                          ? const Color(0xFF1DB954)
-                          : Colors.grey[300],
+                      color: _currentView == SelectedView.settings ? accent : Colors.grey[300],
                       size: 22,
                     ),
                     onPressed: () {
@@ -2580,10 +2657,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               dense: true,
               leading: Icon(
                 Icons.home_filled,
-                color: _currentView == SelectedView.home ? const Color(0xFF1DB954) : Colors.white,
+                color: _currentView == SelectedView.home ? accent : Colors.white,
               ),
-              title: const Text(
-                'Inicio',
+              title: Text(
+                AppStrings.t(lang, 'home'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -2601,11 +2678,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 dense: true,
                 leading: Icon(
                   Icons.search,
-                  color:
-                      _currentView == SelectedView.search ? const Color(0xFF1DB954) : Colors.white,
+                  color: _currentView == SelectedView.search ? accent : Colors.white,
                 ),
-                title: const Text(
-                  'Buscar',
+                title: Text(
+                  AppStrings.t(lang, 'search'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -2623,11 +2699,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               dense: true,
               leading: Icon(
                 Icons.library_music,
-                color:
-                    _currentView == SelectedView.library ? const Color(0xFF1DB954) : Colors.white,
+                color: _currentView == SelectedView.library ? accent : Colors.white,
               ),
-              title: const Text(
-                'Biblioteca Local',
+              title: Text(
+                AppStrings.t(lang, 'local_library'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -2641,7 +2716,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
             const SizedBox(height: 14),
 
-            // Botón 1: Crear (desplegable con Crear playlist / Crear carpeta)
+            // Botón 1: Crear
             SizedBox(
               width: double.infinity,
               child: PopupMenuButton<String>(
@@ -2654,14 +2729,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     _showCreateFolderDialog();
                   }
                 },
-                itemBuilder: (context) => const [
+                itemBuilder: (context) => [
                   PopupMenuItem(
                     value: 'create_playlist',
                     child: Row(
                       children: [
-                        Icon(Icons.playlist_add, size: 18, color: Color(0xFF1DB954)),
-                        SizedBox(width: 10),
-                        Text('Crear playlist'),
+                        Icon(Icons.playlist_add, size: 18, color: accent),
+                        const SizedBox(width: 10),
+                        const Text('Crear playlist'),
                       ],
                     ),
                   ),
@@ -2669,9 +2744,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     value: 'create_folder',
                     child: Row(
                       children: [
-                        Icon(Icons.create_new_folder_outlined, size: 18, color: Color(0xFF1DB954)),
-                        SizedBox(width: 10),
-                        Text('Crear carpeta'),
+                        Icon(Icons.create_new_folder_outlined, size: 18, color: accent),
+                        const SizedBox(width: 10),
+                        const Text('Crear carpeta'),
                       ],
                     ),
                   ),
@@ -2679,7 +2754,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 child: IgnorePointer(
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1DB954),
+                      backgroundColor: accent,
                       foregroundColor: Colors.black,
                       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
                     ),
@@ -2707,7 +2782,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
             const SizedBox(height: 10),
 
-            // Botón 2: Importar (despliega menú con 2 opciones)
+            // Botón 2: Importar
             SizedBox(
               width: double.infinity,
               child: PopupMenuButton<String>(
@@ -2721,14 +2796,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     _showImportPlaylistDialog();
                   }
                 },
-                itemBuilder: (context) => const [
+                itemBuilder: (context) => [
                   PopupMenuItem(
                     value: 'local_folder',
                     child: Row(
                       children: [
-                        Icon(Icons.create_new_folder, size: 18, color: Color(0xFF1DB954)),
-                        SizedBox(width: 10),
-                        Text('Importar Carpeta Local'),
+                        Icon(Icons.create_new_folder, size: 18, color: accent),
+                        const SizedBox(width: 10),
+                        const Text('Importar Carpeta Local'),
                       ],
                     ),
                   ),
@@ -2736,9 +2811,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     value: 'playlist_url',
                     child: Row(
                       children: [
-                        Icon(Icons.cloud_download, size: 18, color: Color(0xFF1DB954)),
-                        SizedBox(width: 10),
-                        Text('Importar Playlist'),
+                        Icon(Icons.cloud_download, size: 18, color: accent),
+                        const SizedBox(width: 10),
+                        const Text('Importar Playlist'),
                       ],
                     ),
                   ),
@@ -2754,19 +2829,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         if (isImportBusy)
-                          const SizedBox(
+                          SizedBox(
                             width: 16,
                             height: 16,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Color(0xFF1DB954),
+                              color: accent,
                             ),
                           )
                         else
-                          const Icon(
+                          Icon(
                             Icons.download_outlined,
                             size: 18,
-                            color: Color(0xFF1DB954),
+                            color: accent,
                           ),
                         const SizedBox(width: 8),
                         Flexible(
@@ -2828,7 +2903,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           Icons.view_list_rounded,
                           size: 18,
                           color: _playlistViewMode == PlaylistSidebarViewMode.list
-                              ? const Color(0xFF1DB954)
+                              ? accent
                               : Colors.grey,
                         ),
                       ),
@@ -2854,7 +2929,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           Icons.grid_view_rounded,
                           size: 17,
                           color: _playlistViewMode == PlaylistSidebarViewMode.grid
-                              ? const Color(0xFF1DB954)
+                              ? accent
                               : Colors.grey,
                         ),
                       ),
@@ -2883,6 +2958,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   Widget _buildBatchDownloadButton(DownloaderService downloader, List<Song> currentSongs) {
+    final accent = _accent;
     return ListenableBuilder(
       listenable: downloader,
       builder: (context, _) {
@@ -2894,12 +2970,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             children: [
               Chip(
                 backgroundColor: const Color(0xFF282828),
-                avatar: const SizedBox(
+                avatar: SizedBox(
                   width: 14,
                   height: 14,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: Color(0xFF1DB954),
+                    color: accent,
                   ),
                 ),
                 label: Text(
@@ -2920,7 +2996,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
         return ElevatedButton.icon(
           style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF1DB954),
+            backgroundColor: accent,
             foregroundColor: Colors.black,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           ),
@@ -2939,6 +3015,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required DownloaderService downloader,
     required List<Song> currentSongs,
   }) {
+    final accent = _accent;
+
     if (!isMobile) {
       return Row(
         children: [
@@ -3021,7 +3099,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             icon: Icon(
               _isAscending ? Icons.arrow_upward : Icons.arrow_downward,
               size: 20,
-              color: const Color(0xFF1DB954),
+              color: accent,
             ),
             onPressed: () => setState(() => _isAscending = !_isAscending),
           ),
@@ -3090,7 +3168,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           icon: Icon(
             _isAscending ? Icons.arrow_upward : Icons.arrow_downward,
             size: 18,
-            color: const Color(0xFF1DB954),
+            color: accent,
           ),
           onPressed: () => setState(() => _isAscending = !_isAscending),
         ),
@@ -3102,12 +3180,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required String headerTitle,
     required DownloaderService downloader,
     required List<Song> currentSongs,
+    required AppLanguage lang,
   }) {
     if (_currentView == SelectedView.search) {
       return AppBar(
         backgroundColor: Colors.black,
         leading: IconButton(
-          tooltip: 'Volver',
+          tooltip: AppStrings.t(lang, 'back'),
           icon: const Icon(Icons.arrow_back),
           onPressed: () {
             if (_backStack.isNotEmpty) {
@@ -3165,7 +3244,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       ),
       actions: [
         IconButton(
-          tooltip: 'Buscar',
+          tooltip: AppStrings.t(lang, 'search'),
           icon: const Icon(Icons.search, color: Colors.white),
           onPressed: () => _openSearch(requestFocus: true),
         ),
@@ -3184,6 +3263,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     ref.watch(playerStateStreamProvider);
+    final settings = ref.watch(appSettingsProvider);
     final playlistsAsync = ref.watch(playlistsStreamProvider);
     final allFolders = ref.watch(foldersStreamProvider).value ?? const <PlaylistFolder>[];
     final playlistSongsMap = ref.watch(playlistSongsMapStreamProvider).value ?? const {};
@@ -3193,814 +3273,852 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
     final allPlaylists = playlistsAsync.value ?? const <Playlist>[];
     final allLibrarySongs = allSongsAsync.value ?? const <Song>[];
+    final accent = _accent;
 
-    Playlist? activePlaylist;
-    if (_selectedPlaylistId != null) {
-      for (final pItem in allPlaylists) {
-        if (pItem.id == _selectedPlaylistId) {
-          activePlaylist = pItem;
-          break;
-        }
-      }
-    }
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final lang = settings.language;
 
-    final AsyncValue<List<Song>> activeSongsAsync;
-    if (_currentView == SelectedView.playlist && _selectedPlaylistId != null) {
-      activeSongsAsync = ref.watch(playlistSongsStreamProvider(_selectedPlaylistId!));
-    } else if (_currentView == SelectedView.album && _selectedAlbumName != null) {
-      activeSongsAsync = allSongsAsync.whenData(
-        (list) => list.where((s) => s.album.trim() == _selectedAlbumName).toList(),
-      );
-    } else if (_currentView == SelectedView.artist && _selectedArtistName != null) {
-      activeSongsAsync = allSongsAsync.whenData(
-        (list) => list.where((s) => s.artist.trim() == _selectedArtistName).toList(),
-      );
-    } else {
-      activeSongsAsync = allSongsAsync;
-    }
-
-    final currentSongs = activeSongsAsync.value ?? const <Song>[];
-    final headerTitle = _resolveHeaderTitle(activePlaylist);
-    final bool isDesktopPlatform =
-        Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-
-    final bool isAtRootHome =
-        _currentView == SelectedView.home && _expandedHomeSection == null;
-    final bool allowSystemPop = isAtRootHome && !_isDrawerOpen;
-
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _handleMouseNavigation,
-      child: PopScope(
-        canPop: allowSystemPop,
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop) return;
-          if (_isDrawerOpen) {
-            _scaffoldKey.currentState?.closeDrawer();
-            return;
-          }
-          if (_backStack.isNotEmpty) {
-            _goBack();
-          } else if (!isAtRootHome) {
-            _applyNavEntry(const _NavEntry(view: SelectedView.home));
-          }
-        },
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final totalWidth = constraints.maxWidth;
-            final isMobile = totalWidth < 850;
-            final showRightPanel = totalWidth >= 1020;
-            final double scrollbarSafePadding = isMobile ? 24 : 20;
-
-            double effectiveLeftWidth = _leftSidebarWidth.clamp(_minLeftWidth, _maxLeftWidth);
-            double effectiveRightWidth = _rightPanelWidth.clamp(_minRightWidth, _maxRightWidth);
-
-            if (!isMobile) {
-              final double maxCombinedSidebars =
-                  (totalWidth - _minCenterWidth - (showRightPanel ? 12.0 : 6.0))
-                      .clamp(_minLeftWidth, double.infinity);
-
-              if (showRightPanel) {
-                if (effectiveLeftWidth + effectiveRightWidth > maxCombinedSidebars) {
-                  final overflow =
-                      (effectiveLeftWidth + effectiveRightWidth) - maxCombinedSidebars;
-                  final reduceRight =
-                      (overflow / 2).clamp(0.0, effectiveRightWidth - _minRightWidth);
-                  effectiveRightWidth -= reduceRight;
-                  final remaining = overflow - reduceRight;
-                  effectiveLeftWidth =
-                      (effectiveLeftWidth - remaining).clamp(_minLeftWidth, _maxLeftWidth);
-                }
-              } else {
-                effectiveLeftWidth =
-                    effectiveLeftWidth.clamp(_minLeftWidth, maxCombinedSidebars);
-              }
+        Playlist? activePlaylist;
+        if (_selectedPlaylistId != null) {
+          for (final pItem in allPlaylists) {
+            if (pItem.id == _selectedPlaylistId) {
+              activePlaylist = pItem;
+              break;
             }
+          }
+        }
 
-            Widget buildCenterContent() {
-              if (_currentView == SelectedView.settings) {
-                return SettingsView(onClose: _closeSettingsView);
+        final AsyncValue<List<Song>> activeSongsAsync;
+        if (_currentView == SelectedView.playlist && _selectedPlaylistId != null) {
+          activeSongsAsync = ref.watch(playlistSongsStreamProvider(_selectedPlaylistId!));
+        } else if (_currentView == SelectedView.album && _selectedAlbumName != null) {
+          activeSongsAsync = allSongsAsync.whenData(
+            (list) => list.where((s) => s.album.trim() == _selectedAlbumName).toList(),
+          );
+        } else if (_currentView == SelectedView.artist && _selectedArtistName != null) {
+          activeSongsAsync = allSongsAsync.whenData(
+            (list) => list.where((s) => s.artist.trim() == _selectedArtistName).toList(),
+          );
+        } else {
+          activeSongsAsync = allSongsAsync;
+        }
+
+        final currentSongs = activeSongsAsync.value ?? const <Song>[];
+        final headerTitle = _resolveHeaderTitle(activePlaylist, lang);
+        final bool isDesktopPlatform =
+            Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+        final bool isAtRootHome =
+            _currentView == SelectedView.home && _expandedHomeSection == null;
+        final bool allowSystemPop = isAtRootHome && !_isDrawerOpen;
+
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _handleMouseNavigation,
+          child: PopScope(
+            canPop: allowSystemPop,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (_isDrawerOpen) {
+                _scaffoldKey.currentState?.closeDrawer();
+                return;
               }
-
-              if (_currentView == SelectedView.lyrics) {
-                return LyricsView(
-                  isMobile: isMobile,
-                  onClose: _closeLyricsView,
-                );
+              if (_backStack.isNotEmpty) {
+                _goBack();
+              } else if (!isAtRootHome) {
+                _applyNavEntry(const _NavEntry(view: SelectedView.home));
               }
+            },
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final totalWidth = constraints.maxWidth;
+                final isMobile = totalWidth < 850;
+                final showRightPanel = totalWidth >= 1020;
+                final double scrollbarSafePadding = isMobile ? 24 : 20;
 
-              if (_currentView == SelectedView.search) {
-                return SearchView(
-                  query: _globalSearchQuery,
-                  allLocalSongs: allLibrarySongs,
-                  allLocalPlaylists: allPlaylists,
-                  playlistSongsMap: playlistSongsMap,
-                  isMobile: isMobile,
-                  onPlayLocalSong: (song, queue) {
-                    audioService.playSong(song, currentQueue: queue, contextName: 'Búsqueda');
-                  },
-                  onOpenLocalPlaylist: _openPlaylist,
-                  onOpenLocalAlbum: _openAlbum,
-                  onOpenLocalArtist: _openArtist,
-                  onOpenOnlineCollection: _openOnlineCollection,
-                  onDownloadOnlineTrack: _downloadOnlineTrack,
-                  onAddOnlineTrackToPlaylist: (track) =>
-                      _addOnlineTrackToPlaylist(track, allPlaylists),
-                  onAddSongToQueue: _addSongToQueue,
-                  onShowSongContextMenu: ({
-                    required Offset globalPosition,
-                    required Song song,
-                  }) =>
-                      _showSongContextMenu(
-                    globalPosition: globalPosition,
-                    song: song,
-                    allPlaylists: allPlaylists,
-                    isLocal: _isSongLocal(song),
-                    isDownloading: song.status == 'DOWNLOADING',
-                  ),
-                  onShowPlaylistContextMenu: ({
-                    required Offset globalPosition,
-                    required Playlist playlist,
-                  }) =>
-                      _showPlaylistContextMenu(
-                    globalPosition: globalPosition,
-                    playlist: playlist,
-                    plSongs: playlistSongsMap[playlist.id] ?? const [],
-                    allPlaylists: allPlaylists,
-                    allFolders: allFolders,
-                  ),
-                  onImportOnlineCollectionByTarget: _importOnlineCollectionByTarget,
-                );
-              }
+                double effectiveLeftWidth = _leftSidebarWidth.clamp(_minLeftWidth, _maxLeftWidth);
+                double effectiveRightWidth =
+                    _rightPanelWidth.clamp(_minRightWidth, _maxRightWidth);
 
-              if (_currentView == SelectedView.onlineDetail && _onlineTarget != null) {
-                return OnlineCollectionDetailView(
-                  target: _onlineTarget!,
-                  allLocalSongs: allLibrarySongs,
-                  isMobile: isMobile,
-                  onBack: () {
-                    if (_backStack.isNotEmpty) {
-                      _goBack();
-                    } else {
-                      _navigateTo(const _NavEntry(view: SelectedView.search));
+                if (!isMobile) {
+                  final double maxCombinedSidebars =
+                      (totalWidth - _minCenterWidth - (showRightPanel ? 12.0 : 6.0))
+                          .clamp(_minLeftWidth, double.infinity);
+
+                  if (showRightPanel) {
+                    if (effectiveLeftWidth + effectiveRightWidth > maxCombinedSidebars) {
+                      final overflow =
+                          (effectiveLeftWidth + effectiveRightWidth) - maxCombinedSidebars;
+                      final reduceRight =
+                          (overflow / 2).clamp(0.0, effectiveRightWidth - _minRightWidth);
+                      effectiveRightWidth -= reduceRight;
+                      final remaining = overflow - reduceRight;
+                      effectiveLeftWidth =
+                          (effectiveLeftWidth - remaining).clamp(_minLeftWidth, _maxLeftWidth);
                     }
-                  },
-                  onPlayLocalSong: (song, queue) {
-                    audioService.playSong(
-                      song,
-                      currentQueue: queue,
-                      contextName: _onlineTarget!.title,
+                  } else {
+                    effectiveLeftWidth =
+                        effectiveLeftWidth.clamp(_minLeftWidth, maxCombinedSidebars);
+                  }
+                }
+
+                Widget buildCenterContent() {
+                  if (_currentView == SelectedView.settings) {
+                    return SettingsView(onClose: _closeSettingsView);
+                  }
+
+                  if (_currentView == SelectedView.lyrics) {
+                    return LyricsView(
+                      isMobile: isMobile,
+                      onClose: _closeLyricsView,
                     );
-                  },
-                  onDownloadOnlineTrack: _downloadOnlineTrack,
-                  onAddOnlineTrackToPlaylist: (track) =>
-                      _addOnlineTrackToPlaylist(track, allPlaylists),
-                  onImportCollectionAsPlaylist: _importOnlineCollectionAsPlaylist,
-                  onDownloadAllTracks: _downloadAllOnlineTracks,
-                  onAddSongToQueue: _addSongToQueue,
-                  onShowSongContextMenu: ({
-                    required Offset globalPosition,
-                    required Song song,
-                  }) =>
-                      _showSongContextMenu(
-                    globalPosition: globalPosition,
-                    song: song,
-                    allPlaylists: allPlaylists,
-                    isLocal: _isSongLocal(song),
-                    isDownloading: song.status == 'DOWNLOADING',
-                  ),
-                );
-              }
+                  }
 
-              if (_currentView == SelectedView.home) {
-                final hub = HomeHubView(
-                  playlists: allPlaylists,
-                  playlistSongsMap: playlistSongsMap,
-                  allSongs: allLibrarySongs,
-                  isMobile: isMobile,
-                  expandedSection: _expandedHomeSection,
-                  onSectionChanged: _openHomeSection,
-                  onOpenPlaylist: _openPlaylist,
-                  onOpenAlbum: _openAlbum,
-                  onOpenArtist: _openArtist,
-                  onPlayRecentSong: (song, queue) {
-                    if (_isSongLocal(song)) {
-                      audioService.playSong(song, currentQueue: queue, contextName: 'Recientes');
-                    } else {
-                      downloader.downloadSingleSong(song);
+                  if (_currentView == SelectedView.search) {
+                    return SearchView(
+                      query: _globalSearchQuery,
+                      allLocalSongs: allLibrarySongs,
+                      allLocalPlaylists: allPlaylists,
+                      playlistSongsMap: playlistSongsMap,
+                      isMobile: isMobile,
+                      onPlayLocalSong: (song, queue) {
+                        audioService.playSong(
+                          song,
+                          currentQueue: queue,
+                          contextName: AppStrings.t(lang, 'search'),
+                          contextType: PlaybackContextType.search,
+                        );
+                      },
+                      onOpenLocalPlaylist: _openPlaylist,
+                      onOpenLocalAlbum: _openAlbum,
+                      onOpenLocalArtist: _openArtist,
+                      onOpenOnlineCollection: _openOnlineCollection,
+                      onDownloadOnlineTrack: _downloadOnlineTrack,
+                      onAddOnlineTrackToPlaylist: (track) =>
+                          _addOnlineTrackToPlaylist(track, allPlaylists),
+                      onAddSongToQueue: _addSongToQueue,
+                      onShowSongContextMenu: ({
+                        required Offset globalPosition,
+                        required Song song,
+                      }) =>
+                          _showSongContextMenu(
+                        globalPosition: globalPosition,
+                        song: song,
+                        allPlaylists: allPlaylists,
+                        isLocal: _isSongLocal(song),
+                        isDownloading: song.status == 'DOWNLOADING',
+                      ),
+                      onShowPlaylistContextMenu: ({
+                        required Offset globalPosition,
+                        required Playlist playlist,
+                      }) =>
+                          _showPlaylistContextMenu(
+                        globalPosition: globalPosition,
+                        playlist: playlist,
+                        plSongs: playlistSongsMap[playlist.id] ?? const [],
+                        allPlaylists: allPlaylists,
+                        allFolders: allFolders,
+                      ),
+                      onImportOnlineCollectionByTarget: _importOnlineCollectionByTarget,
+                    );
+                  }
+
+                  if (_currentView == SelectedView.onlineDetail && _onlineTarget != null) {
+                    return OnlineCollectionDetailView(
+                      target: _onlineTarget!,
+                      allLocalSongs: allLibrarySongs,
+                      isMobile: isMobile,
+                      onBack: () {
+                        if (_backStack.isNotEmpty) {
+                          _goBack();
+                        } else {
+                          _navigateTo(const _NavEntry(view: SelectedView.search));
+                        }
+                      },
+                      onPlayLocalSong: (song, queue) {
+                        audioService.playSong(
+                          song,
+                          currentQueue: queue,
+                          contextName: _onlineTarget!.title,
+                          contextType: PlaybackContextType.onlineDetail,
+                        );
+                      },
+                      onDownloadOnlineTrack: _downloadOnlineTrack,
+                      onAddOnlineTrackToPlaylist: (track) =>
+                          _addOnlineTrackToPlaylist(track, allPlaylists),
+                      onImportCollectionAsPlaylist: _importOnlineCollectionAsPlaylist,
+                      onDownloadAllTracks: _downloadAllOnlineTracks,
+                      onAddSongToQueue: _addSongToQueue,
+                      onShowSongContextMenu: ({
+                        required Offset globalPosition,
+                        required Song song,
+                      }) =>
+                          _showSongContextMenu(
+                        globalPosition: globalPosition,
+                        song: song,
+                        allPlaylists: allPlaylists,
+                        isLocal: _isSongLocal(song),
+                        isDownloading: song.status == 'DOWNLOADING',
+                      ),
+                    );
+                  }
+
+                  if (_currentView == SelectedView.home) {
+                    final hub = HomeHubView(
+                      playlists: allPlaylists,
+                      playlistSongsMap: playlistSongsMap,
+                      allSongs: allLibrarySongs,
+                      isMobile: isMobile,
+                      expandedSection: _expandedHomeSection,
+                      onSectionChanged: _openHomeSection,
+                      onOpenPlaylist: _openPlaylist,
+                      onOpenAlbum: _openAlbum,
+                      onOpenArtist: _openArtist,
+                      onPlayRecentSong: (song, queue) {
+                        if (_isSongLocal(song)) {
+                          audioService.playSong(
+                            song,
+                            currentQueue: queue,
+                            contextName: 'Recientes',
+                            contextType: PlaybackContextType.recents,
+                          );
+                        } else {
+                          downloader.downloadSingleSong(song);
+                        }
+                      },
+                    );
+
+                    if (isMobile && _expandedHomeSection == null) {
+                      return Container(
+                        color: const Color(0xFF121212),
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(22),
+                                onTap: () => _openSearch(requestFocus: true),
+                                child: Container(
+                                  height: 42,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF242424),
+                                    borderRadius: BorderRadius.circular(22),
+                                  ),
+                                  child: const Row(
+                                    children: [
+                                      Icon(Icons.search, color: Colors.grey, size: 20),
+                                      SizedBox(width: 10),
+                                      Text(
+                                        '¿Qué quieres reproducir?',
+                                        style: TextStyle(color: Colors.grey, fontSize: 14),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(child: hub),
+                          ],
+                        ),
+                      );
                     }
-                  },
-                );
 
-                if (isMobile && _expandedHomeSection == null) {
+                    return hub;
+                  }
+
+                  final bool isPlaylistView =
+                      _currentView == SelectedView.playlist && activePlaylist != null;
+                  final bool isAlbumView =
+                      _currentView == SelectedView.album && _selectedAlbumName != null;
+                  final bool isArtistView =
+                      _currentView == SelectedView.artist && _selectedArtistName != null;
+
                   return Container(
+                    padding: EdgeInsets.all(isMobile ? 12 : 20),
                     color: const Color(0xFF121212),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(22),
-                            onTap: () => _openSearch(requestFocus: true),
-                            child: Container(
-                              height: 42,
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF242424),
-                                borderRadius: BorderRadius.circular(22),
+                        if (isPlaylistView)
+                          _buildPlaylistHeader(
+                            playlist: activePlaylist,
+                            playlistSongs: currentSongs,
+                            isMobile: isMobile,
+                            downloader: downloader,
+                          )
+                        else if (isAlbumView)
+                          _buildAlbumOrArtistHeader(
+                            isAlbum: true,
+                            title: _selectedAlbumName!,
+                            songs: currentSongs,
+                            isMobile: isMobile,
+                          )
+                        else if (isArtistView)
+                          _buildAlbumOrArtistHeader(
+                            isAlbum: false,
+                            title: _selectedArtistName!,
+                            songs: currentSongs,
+                            isMobile: isMobile,
+                          ),
+
+                        _buildTrackToolbar(
+                          isMobile: isMobile,
+                          showTitleInToolbar: !isPlaylistView && !isAlbumView && !isArtistView,
+                          title: headerTitle,
+                          downloader: downloader,
+                          currentSongs: currentSongs,
+                        ),
+
+                        _buildStatusFilterBar(currentSongs),
+
+                        SizedBox(height: isMobile ? 8 : 12),
+
+                        Container(
+                          padding: EdgeInsets.only(
+                            left: isMobile ? 8 : 14,
+                            right: (isMobile ? 8 : 14) + scrollbarSafePadding,
+                            top: 8,
+                            bottom: 8,
+                          ),
+                          decoration: const BoxDecoration(
+                            border: Border(bottom: BorderSide(color: Color(0xFF282828))),
+                          ),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 30,
+                                child: Text('#', style: TextStyle(color: Colors.grey)),
                               ),
-                              child: const Row(
-                                children: [
-                                  Icon(Icons.search, color: Colors.grey, size: 20),
-                                  SizedBox(width: 10),
-                                  Text(
-                                    '¿Qué quieres reproducir?',
-                                    style: TextStyle(color: Colors.grey, fontSize: 14),
+                              const SizedBox(width: 50),
+                              const Expanded(
+                                flex: 4,
+                                child: Text(
+                                  'TÍTULO',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: Colors.grey, fontSize: 12),
+                                ),
+                              ),
+                              if (!isMobile)
+                                const Expanded(
+                                  flex: 3,
+                                  child: Text(
+                                    'ÁLBUM',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: Colors.grey, fontSize: 12),
                                   ),
-                                ],
+                                ),
+                              const SizedBox(
+                                width: 50,
+                                child: Center(
+                                  child: Text(
+                                    'ESTADO',
+                                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(
+                                width: 44,
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Icon(Icons.timer_outlined, size: 16, color: Colors.grey),
+                                ),
+                              ),
+                              const SizedBox(width: 30),
+                            ],
                           ),
                         ),
-                        Expanded(child: hub),
-                      ],
-                    ),
-                  );
-                }
 
-                return hub;
-              }
+                        Expanded(
+                          child: activeSongsAsync.when(
+                            loading: () => const Center(child: CircularProgressIndicator()),
+                            error: (err, _) => Center(child: Text('Error: $err')),
+                            data: (allSongs) {
+                              if (allSongs.isEmpty) {
+                                return const Center(
+                                  child: Text(
+                                    'No hay canciones en esta vista aún.',
+                                    style: TextStyle(color: Colors.grey, fontSize: 15),
+                                  ),
+                                );
+                              }
 
-              final bool isPlaylistView =
-                  _currentView == SelectedView.playlist && activePlaylist != null;
-              final bool isAlbumView =
-                  _currentView == SelectedView.album && _selectedAlbumName != null;
-              final bool isArtistView =
-                  _currentView == SelectedView.artist && _selectedArtistName != null;
+                              final displayedSongs = _filterAndSortSongs(allSongs);
 
-              return Container(
-                padding: EdgeInsets.all(isMobile ? 12 : 20),
-                color: const Color(0xFF121212),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (isPlaylistView)
-                      _buildPlaylistHeader(
-                        playlist: activePlaylist,
-                        playlistSongs: currentSongs,
-                        isMobile: isMobile,
-                        downloader: downloader,
-                      )
-                    else if (isAlbumView)
-                      _buildAlbumOrArtistHeader(
-                        isAlbum: true,
-                        title: _selectedAlbumName!,
-                        songs: currentSongs,
-                        isMobile: isMobile,
-                      )
-                    else if (isArtistView)
-                      _buildAlbumOrArtistHeader(
-                        isAlbum: false,
-                        title: _selectedArtistName!,
-                        songs: currentSongs,
-                        isMobile: isMobile,
-                      ),
+                              if (displayedSongs.isEmpty) {
+                                return const Center(
+                                  child: Text(
+                                    'No se encontraron canciones con ese filtro.',
+                                    style: TextStyle(color: Colors.grey, fontSize: 15),
+                                  ),
+                                );
+                              }
 
-                    _buildTrackToolbar(
-                      isMobile: isMobile,
-                      showTitleInToolbar: !isPlaylistView && !isAlbumView && !isArtistView,
-                      title: headerTitle,
-                      downloader: downloader,
-                      currentSongs: currentSongs,
-                    ),
+                              return Listener(
+                                onPointerSignal: _handleDesktopPointerSignal,
+                                child: _FastMusicScrollbar(
+                                  controller: _songListScrollController,
+                                  itemCount: displayedSongs.length,
+                                  isMobile: isMobile,
+                                  onUserInteract: _cancelWheelAnimation,
+                                  labelBuilder: (index) =>
+                                      _getScrollIndicatorLabel(displayedSongs[index]),
+                                  child: ListView.builder(
+                                    controller: _songListScrollController,
+                                    padding: EdgeInsets.only(right: scrollbarSafePadding),
+                                    itemExtent: 64.0,
+                                    cacheExtent: 800.0,
+                                    physics: Platform.isWindows
+                                        ? const NeverScrollableScrollPhysics()
+                                        : const BouncingScrollPhysics(
+                                            parent: AlwaysScrollableScrollPhysics(),
+                                          ),
+                                    itemCount: displayedSongs.length,
+                                    itemBuilder: (context, index) {
+                                      final song = displayedSongs[index];
+                                      final isCurrent = audioService.currentSong?.id == song.id;
+                                      final isLocal = _isSongLocal(song);
+                                      final isDownloading = song.status == 'DOWNLOADING';
 
-                    _buildStatusFilterBar(currentSongs),
-
-                    SizedBox(height: isMobile ? 8 : 12),
-
-                    Container(
-                      padding: EdgeInsets.only(
-                        left: isMobile ? 8 : 14,
-                        right: (isMobile ? 8 : 14) + scrollbarSafePadding,
-                        top: 8,
-                        bottom: 8,
-                      ),
-                      decoration: const BoxDecoration(
-                        border: Border(bottom: BorderSide(color: Color(0xFF282828))),
-                      ),
-                      child: Row(
-                        children: [
-                          const SizedBox(
-                            width: 30,
-                            child: Text('#', style: TextStyle(color: Colors.grey)),
-                          ),
-                          const SizedBox(width: 50),
-                          const Expanded(
-                            flex: 4,
-                            child: Text(
-                              'TÍTULO',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: Colors.grey, fontSize: 12),
-                            ),
-                          ),
-                          if (!isMobile)
-                            const Expanded(
-                              flex: 3,
-                              child: Text(
-                                'ÁLBUM',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: Colors.grey, fontSize: 12),
-                              ),
-                            ),
-                          const SizedBox(
-                            width: 50,
-                            child: Center(
-                              child: Text(
-                                'ESTADO',
-                                style: TextStyle(color: Colors.grey, fontSize: 11),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(
-                            width: 44,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: Icon(Icons.timer_outlined, size: 16, color: Colors.grey),
-                            ),
-                          ),
-                          const SizedBox(width: 30),
-                        ],
-                      ),
-                    ),
-
-                    Expanded(
-                      child: activeSongsAsync.when(
-                        loading: () => const Center(child: CircularProgressIndicator()),
-                        error: (err, _) => Center(child: Text('Error: $err')),
-                        data: (allSongs) {
-                          if (allSongs.isEmpty) {
-                            return const Center(
-                              child: Text(
-                                'No hay canciones en esta vista aún.',
-                                style: TextStyle(color: Colors.grey, fontSize: 15),
-                              ),
-                            );
-                          }
-
-                          final displayedSongs = _filterAndSortSongs(allSongs);
-
-                          if (displayedSongs.isEmpty) {
-                            return const Center(
-                              child: Text(
-                                'No se encontraron canciones con ese filtro.',
-                                style: TextStyle(color: Colors.grey, fontSize: 15),
-                              ),
-                            );
-                          }
-
-                          return Listener(
-                            onPointerSignal: _handleDesktopPointerSignal,
-                            child: _FastMusicScrollbar(
-                              controller: _songListScrollController,
-                              itemCount: displayedSongs.length,
-                              isMobile: isMobile,
-                              onUserInteract: _cancelWheelAnimation,
-                              labelBuilder: (index) =>
-                                  _getScrollIndicatorLabel(displayedSongs[index]),
-                              child: ListView.builder(
-                                controller: _songListScrollController,
-                                padding: EdgeInsets.only(right: scrollbarSafePadding),
-                                itemExtent: 64.0,
-                                cacheExtent: 800.0,
-                                physics: Platform.isWindows
-                                    ? const NeverScrollableScrollPhysics()
-                                    : const BouncingScrollPhysics(
-                                        parent: AlwaysScrollableScrollPhysics(),
-                                      ),
-                                itemCount: displayedSongs.length,
-                                itemBuilder: (context, index) {
-                                  final song = displayedSongs[index];
-                                  final isCurrent = audioService.currentSong?.id == song.id;
-                                  final isLocal = _isSongLocal(song);
-                                  final isDownloading = song.status == 'DOWNLOADING';
-
-                                  final Widget songRow = Container(
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF121212),
-                                      border: isCurrent
-                                          ? null
-                                          : const Border(
-                                              bottom: BorderSide(
-                                                color: Color(0xFF282828),
-                                                width: 1,
-                                              ),
-                                            ),
-                                    ),
-                                    padding: isCurrent
-                                        ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
-                                        : EdgeInsets.zero,
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 180),
-                                      decoration: isCurrent
-                                          ? BoxDecoration(
-                                              color: const Color(0xFF1DB954)
-                                                  .withValues(alpha: 0.08),
-                                              borderRadius: BorderRadius.circular(10),
-                                              border: Border.all(
-                                                color: const Color(0xFF1DB954),
-                                                width: 1.5,
-                                              ),
-                                            )
-                                          : null,
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onSecondaryTapDown: (details) {
-                                          _showSongContextMenu(
-                                            globalPosition: details.globalPosition,
-                                            song: song,
-                                            allPlaylists: allPlaylists,
-                                            isLocal: isLocal,
-                                            isDownloading: isDownloading,
-                                          );
-                                        },
-                                        onLongPressStart: (details) {
-                                          _showSongContextMenu(
-                                            globalPosition: details.globalPosition,
-                                            song: song,
-                                            allPlaylists: allPlaylists,
-                                            isLocal: isLocal,
-                                            isDownloading: isDownloading,
-                                          );
-                                        },
-                                        child: InkWell(
-                                          borderRadius:
-                                              isCurrent ? BorderRadius.circular(10) : null,
-                                          onTap: () {
-                                            if (isLocal) {
-                                              audioService.playSong(
-                                                song,
-                                                currentQueue: displayedSongs,
-                                                contextName: headerTitle,
+                                      final Widget songRow = Container(
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF121212),
+                                          border: isCurrent
+                                              ? null
+                                              : const Border(
+                                                  bottom: BorderSide(
+                                                    color: Color(0xFF282828),
+                                                    width: 1,
+                                                  ),
+                                                ),
+                                        ),
+                                        padding: isCurrent
+                                            ? const EdgeInsets.symmetric(
+                                                horizontal: 4,
+                                                vertical: 3,
+                                              )
+                                            : EdgeInsets.zero,
+                                        child: AnimatedContainer(
+                                          duration: const Duration(milliseconds: 180),
+                                          decoration: isCurrent
+                                              ? BoxDecoration(
+                                                  color: accent.withValues(alpha: 0.1),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  border: Border.all(
+                                                    color: accent,
+                                                    width: 1.5,
+                                                  ),
+                                                )
+                                              : null,
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onSecondaryTapDown: (details) {
+                                              _showSongContextMenu(
+                                                globalPosition: details.globalPosition,
+                                                song: song,
+                                                allPlaylists: allPlaylists,
+                                                isLocal: isLocal,
+                                                isDownloading: isDownloading,
                                               );
-                                            } else if (!isDownloading) {
-                                              downloader.downloadSingleSong(song);
-                                            }
-                                          },
-                                          child: Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              horizontal: (isMobile ? 8.0 : 14.0) -
-                                                  (isCurrent ? 4.0 : 0.0),
-                                            ),
-                                            child: Row(
-                                              crossAxisAlignment: CrossAxisAlignment.center,
-                                              children: [
-                                                SizedBox(
-                                                  width: 30,
-                                                  child: isCurrent
-                                                      ? Icon(
-                                                          audioService.isPlaying
-                                                              ? Icons.equalizer
-                                                              : Icons.pause,
-                                                          color: const Color(0xFF1DB954),
-                                                          size: 20,
-                                                        )
-                                                      : Text(
-                                                          '${index + 1}',
-                                                          style: const TextStyle(
-                                                            color: Colors.grey,
-                                                            fontSize: 13,
+                                            },
+                                            onLongPressStart: (details) {
+                                              _showSongContextMenu(
+                                                globalPosition: details.globalPosition,
+                                                song: song,
+                                                allPlaylists: allPlaylists,
+                                                isLocal: isLocal,
+                                                isDownloading: isDownloading,
+                                              );
+                                            },
+                                            child: InkWell(
+                                              borderRadius:
+                                                  isCurrent ? BorderRadius.circular(10) : null,
+                                              onTap: () {
+                                                if (isLocal) {
+                                                  audioService.playSong(
+                                                    song,
+                                                    currentQueue: displayedSongs,
+                                                    contextName: headerTitle,
+                                                    contextType: isPlaylistView
+                                                        ? PlaybackContextType.playlist
+                                                        : (isAlbumView
+                                                            ? PlaybackContextType.album
+                                                            : (isArtistView
+                                                                ? PlaybackContextType.artist
+                                                                : PlaybackContextType.library)),
+                                                    contextId: isPlaylistView
+                                                        ? _selectedPlaylistId
+                                                        : (isAlbumView
+                                                            ? _selectedAlbumName
+                                                            : (isArtistView
+                                                                ? _selectedArtistName
+                                                                : null)),
+                                                  );
+                                                } else if (!isDownloading) {
+                                                  downloader.downloadSingleSong(song);
+                                                }
+                                              },
+                                              child: Padding(
+                                                padding: EdgeInsets.symmetric(
+                                                  horizontal: (isMobile ? 8.0 : 14.0) -
+                                                      (isCurrent ? 4.0 : 0.0),
+                                                ),
+                                                child: Row(
+                                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                                  children: [
+                                                    SizedBox(
+                                                      width: 30,
+                                                      child: isCurrent
+                                                          ? Icon(
+                                                              audioService.isPlaying
+                                                                  ? Icons.equalizer
+                                                                  : Icons.pause,
+                                                              color: accent,
+                                                              size: 20,
+                                                            )
+                                                          : Text(
+                                                              '${index + 1}',
+                                                              style: const TextStyle(
+                                                                color: Colors.grey,
+                                                                fontSize: 13,
+                                                              ),
+                                                            ),
+                                                    ),
+                                                    SongCoverWidget(
+                                                      song: song,
+                                                      size: 40,
+                                                      borderRadius: 5,
+                                                    ),
+                                                    const SizedBox(width: 10),
+                                                    Expanded(
+                                                      flex: 4,
+                                                      child: Column(
+                                                        mainAxisAlignment:
+                                                            MainAxisAlignment.center,
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment.start,
+                                                        children: [
+                                                          Text(
+                                                            song.title,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: TextStyle(
+                                                              color: isCurrent
+                                                                  ? accent
+                                                                  : (isLocal
+                                                                      ? Colors.white
+                                                                      : Colors.white70),
+                                                              fontWeight: isCurrent
+                                                                  ? FontWeight.bold
+                                                                  : FontWeight.w500,
+                                                              fontSize: 14,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(height: 2),
+                                                          Text(
+                                                            song.artist,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: const TextStyle(
+                                                              color: Colors.grey,
+                                                              fontSize: 12,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    if (!isMobile)
+                                                      Expanded(
+                                                        flex: 3,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.only(right: 8),
+                                                          child: Text(
+                                                            song.album == 'Spotify Import'
+                                                                ? 'Desconocido'
+                                                                : song.album,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: const TextStyle(
+                                                              color: Colors.grey,
+                                                              fontSize: 13,
+                                                            ),
                                                           ),
                                                         ),
-                                                ),
-                                                SongCoverWidget(
-                                                  song: song,
-                                                  size: 40,
-                                                  borderRadius: 5,
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  flex: 4,
-                                                  child: Column(
-                                                    mainAxisAlignment: MainAxisAlignment.center,
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment.start,
-                                                    children: [
-                                                      Text(
-                                                        song.title,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          color: isCurrent
-                                                              ? const Color(0xFF1DB954)
-                                                              : (isLocal
-                                                                  ? Colors.white
-                                                                  : Colors.white70),
-                                                          fontWeight: isCurrent
-                                                              ? FontWeight.bold
-                                                              : FontWeight.w500,
-                                                          fontSize: 14,
+                                                      ),
+                                                    SizedBox(
+                                                      width: 50,
+                                                      child: Center(
+                                                        child: ListenableBuilder(
+                                                          listenable: downloader,
+                                                          builder: (context, _) {
+                                                            final progress =
+                                                                downloader.getProgress(song.id);
+                                                            final activelyDownloading =
+                                                                isDownloading || progress > 0;
+
+                                                            if (activelyDownloading) {
+                                                              return Row(
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment.center,
+                                                                mainAxisSize: MainAxisSize.min,
+                                                                children: [
+                                                                  SizedBox(
+                                                                    width: 16,
+                                                                    height: 16,
+                                                                    child:
+                                                                        CircularProgressIndicator(
+                                                                      value: progress > 0.05
+                                                                          ? progress
+                                                                          : null,
+                                                                      strokeWidth: 2,
+                                                                      color: accent,
+                                                                    ),
+                                                                  ),
+                                                                  const SizedBox(width: 4),
+                                                                  Tooltip(
+                                                                    message: 'Cancelar descarga',
+                                                                    child: InkWell(
+                                                                      onTap: () => downloader
+                                                                          .cancelSongDownload(
+                                                                        song.id,
+                                                                      ),
+                                                                      child: const Icon(
+                                                                        Icons.close,
+                                                                        size: 16,
+                                                                        color: Colors.redAccent,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              );
+                                                            }
+
+                                                            return Icon(
+                                                              isLocal
+                                                                  ? Icons.check_circle
+                                                                  : Icons.cloud_download_outlined,
+                                                              size: 18,
+                                                              color:
+                                                                  isLocal ? accent : Colors.amber,
+                                                            );
+                                                          },
                                                         ),
                                                       ),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        song.artist,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                    SizedBox(
+                                                      width: 44,
+                                                      child: Text(
+                                                        _formatSeconds(song.durationSeconds),
+                                                        textAlign: TextAlign.right,
                                                         style: const TextStyle(
                                                           color: Colors.grey,
                                                           fontSize: 12,
                                                         ),
                                                       ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                if (!isMobile)
-                                                  Expanded(
-                                                    flex: 3,
-                                                    child: Padding(
-                                                      padding: const EdgeInsets.only(right: 8),
-                                                      child: Text(
-                                                        song.album == 'Spotify Import'
-                                                            ? 'Desconocido'
-                                                            : song.album,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: const TextStyle(
-                                                          color: Colors.grey,
-                                                          fontSize: 13,
+                                                    ),
+                                                    SizedBox(
+                                                      width: 30,
+                                                      child: GestureDetector(
+                                                        onTapDown: (details) {
+                                                          _showSongContextMenu(
+                                                            globalPosition:
+                                                                details.globalPosition,
+                                                            song: song,
+                                                            allPlaylists: allPlaylists,
+                                                            isLocal: isLocal,
+                                                            isDownloading: isDownloading,
+                                                          );
+                                                        },
+                                                        child: const Padding(
+                                                          padding: EdgeInsets.all(6.0),
+                                                          child: Icon(
+                                                            Icons.more_vert,
+                                                            size: 18,
+                                                            color: Colors.grey,
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
-                                                  ),
-                                                SizedBox(
-                                                  width: 50,
-                                                  child: Center(
-                                                    child: ListenableBuilder(
-                                                      listenable: downloader,
-                                                      builder: (context, _) {
-                                                        final progress =
-                                                            downloader.getProgress(song.id);
-                                                        final activelyDownloading =
-                                                            isDownloading || progress > 0;
-
-                                                        if (activelyDownloading) {
-                                                          return Row(
-                                                            mainAxisAlignment:
-                                                                MainAxisAlignment.center,
-                                                            mainAxisSize: MainAxisSize.min,
-                                                            children: [
-                                                              SizedBox(
-                                                                width: 16,
-                                                                height: 16,
-                                                                child:
-                                                                    CircularProgressIndicator(
-                                                                  value: progress > 0.05
-                                                                      ? progress
-                                                                      : null,
-                                                                  strokeWidth: 2,
-                                                                  color: const Color(
-                                                                      0xFF1DB954),
-                                                                ),
-                                                              ),
-                                                              const SizedBox(width: 4),
-                                                              Tooltip(
-                                                                message: 'Cancelar descarga',
-                                                                child: InkWell(
-                                                                  onTap: () => downloader
-                                                                      .cancelSongDownload(
-                                                                    song.id,
-                                                                  ),
-                                                                  child: const Icon(
-                                                                    Icons.close,
-                                                                    size: 16,
-                                                                    color: Colors.redAccent,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ],
-                                                          );
-                                                        }
-
-                                                        return Icon(
-                                                          isLocal
-                                                              ? Icons.check_circle
-                                                              : Icons.cloud_download_outlined,
-                                                          size: 18,
-                                                          color: isLocal
-                                                              ? const Color(0xFF1DB954)
-                                                              : Colors.amber,
-                                                        );
-                                                      },
-                                                    ),
-                                                  ),
+                                                  ],
                                                 ),
-                                                SizedBox(
-                                                  width: 44,
-                                                  child: Text(
-                                                    _formatSeconds(song.durationSeconds),
-                                                    textAlign: TextAlign.right,
-                                                    style: const TextStyle(
-                                                      color: Colors.grey,
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                ),
-                                                SizedBox(
-                                                  width: 30,
-                                                  child: GestureDetector(
-                                                    onTapDown: (details) {
-                                                      _showSongContextMenu(
-                                                        globalPosition: details.globalPosition,
-                                                        song: song,
-                                                        allPlaylists: allPlaylists,
-                                                        isLocal: isLocal,
-                                                        isDownloading: isDownloading,
-                                                      );
-                                                    },
-                                                    child: const Padding(
-                                                      padding: EdgeInsets.all(6.0),
-                                                      child: Icon(
-                                                        Icons.more_vert,
-                                                        size: 18,
-                                                        color: Colors.grey,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ),
-                                  );
+                                      );
 
-                                  if (!Platform.isAndroid) {
-                                    return songRow;
-                                  }
+                                      if (!Platform.isAndroid) {
+                                        return songRow;
+                                      }
 
-                                  return Dismissible(
-                                    key: ValueKey('swipe_queue_${song.id}_$index'),
-                                    direction: DismissDirection.startToEnd,
-                                    dismissThresholds: const {
-                                      DismissDirection.startToEnd: 0.22,
-                                    },
-                                    movementDuration: const Duration(milliseconds: 200),
-                                    background: Container(
-                                      color: isLocal
-                                          ? const Color(0xFF1DB954)
-                                          : const Color(0xFF3A3A3A),
-                                      alignment: Alignment.centerLeft,
-                                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.queue_music,
-                                            color: isLocal ? Colors.black : Colors.white70,
-                                            size: 24,
+                                      return Dismissible(
+                                        key: ValueKey('swipe_queue_${song.id}_$index'),
+                                        direction: DismissDirection.startToEnd,
+                                        dismissThresholds: const {
+                                          DismissDirection.startToEnd: 0.22,
+                                        },
+                                        movementDuration: const Duration(milliseconds: 200),
+                                        background: Container(
+                                          color: isLocal ? accent : const Color(0xFF3A3A3A),
+                                          alignment: Alignment.centerLeft,
+                                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.queue_music,
+                                                color: isLocal ? Colors.black : Colors.white70,
+                                                size: 24,
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Text(
+                                                isLocal ? 'Añadir a la cola' : 'No descargada',
+                                                style: TextStyle(
+                                                  color: isLocal ? Colors.black : Colors.white70,
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                          const SizedBox(width: 10),
-                                          Text(
-                                            isLocal ? 'Añadir a la cola' : 'No descargada',
-                                            style: TextStyle(
-                                              color: isLocal ? Colors.black : Colors.white70,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    confirmDismiss: (_) async {
-                                      _addSongToQueue(song, isLocal: isLocal);
-                                      return false;
+                                        ),
+                                        confirmDismiss: (_) async {
+                                          _addSongToQueue(song, isLocal: isLocal);
+                                          return false;
+                                        },
+                                        child: songRow,
+                                      );
                                     },
-                                    child: songRow,
-                                  );
-                                },
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            return Scaffold(
-              key: _scaffoldKey,
-              onDrawerChanged: (isOpen) {
-                if (_isDrawerOpen != isOpen) {
-                  setState(() => _isDrawerOpen = isOpen);
-                }
-              },
-              appBar: isMobile
-                  ? _buildMobileAppBar(
-                      headerTitle: headerTitle,
-                      downloader: downloader,
-                      currentSongs: currentSongs,
-                    )
-                  : null,
-              drawer: isMobile
-                  ? Drawer(
-                      backgroundColor: Colors.black,
-                      child: _buildSidebarContent(
-                        playlistsAsync,
-                        allFolders,
-                        playlistSongsMap,
-                        isDrawer: true,
-                        width: 270,
-                      ),
-                    )
-                  : null,
-              body: Column(
-                children: [
-                  if (isDesktopPlatform)
-                    DesktopTitleBar(
-                      isSettingsOpen: _currentView == SelectedView.settings,
-                      onSettingsPressed: _toggleSettingsView,
-                      searchController: _globalSearchController,
-                      searchFocusNode: _globalSearchFocusNode,
-                      onSearchTap: () => _openSearch(requestFocus: false),
-                      onSearchChanged: _onGlobalSearchChanged,
-                      onClearSearch: _clearGlobalSearch,
-                      canGoBack: _backStack.isNotEmpty,
-                      canGoForward: _forwardStack.isNotEmpty,
-                      onBack: _goBack,
-                      onForward: _goForward,
-                    ),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        if (!isMobile) ...[
-                          RepaintBoundary(
-                            child: _buildSidebarContent(
-                              playlistsAsync,
-                              allFolders,
-                              playlistSongsMap,
-                              isDrawer: false,
-                              width: effectiveLeftWidth,
-                            ),
-                          ),
-                          _ResizableDivider(
-                            onDragStart: () => _dragStartLeftWidth = effectiveLeftWidth,
-                            onDragOffset: (totalDx) {
-                              setState(() {
-                                final maxAllowed = (totalWidth -
-                                        _minCenterWidth -
-                                        (showRightPanel ? effectiveRightWidth + 12.0 : 6.0))
-                                    .clamp(_minLeftWidth, _maxLeftWidth);
-                                _leftSidebarWidth = (_dragStartLeftWidth + totalDx)
-                                    .clamp(_minLeftWidth, maxAllowed);
-                              });
+                                  ),
+                                ),
+                              );
                             },
                           ),
-                        ],
-                        Expanded(
-                          child: RepaintBoundary(child: buildCenterContent()),
                         ),
-                        if (showRightPanel) ...[
-                          _ResizableDivider(
-                            onDragStart: () => _dragStartRightWidth = effectiveRightWidth,
-                            onDragOffset: (totalDx) {
-                              setState(() {
-                                final maxAllowed = (totalWidth -
-                                        _minCenterWidth -
-                                        effectiveLeftWidth -
-                                        12.0)
-                                    .clamp(_minRightWidth, _maxRightWidth);
-                                _rightPanelWidth = (_dragStartRightWidth - totalDx)
-                                    .clamp(_minRightWidth, maxAllowed);
-                              });
-                            },
-                          ),
-                          RepaintBoundary(
-                            child: NowPlayingPanel(
-                              width: effectiveRightWidth,
-                              isLyricsOpen: _currentView == SelectedView.lyrics,
-                              onOpenArtist: _openArtist,
-                              onOpenLyrics: _toggleLyricsView,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
+                  );
+                }
+
+                return Scaffold(
+                  key: _scaffoldKey,
+                  onDrawerChanged: (isOpen) {
+                    if (_isDrawerOpen != isOpen) {
+                      setState(() => _isDrawerOpen = isOpen);
+                    }
+                  },
+                  appBar: isMobile
+                      ? _buildMobileAppBar(
+                          headerTitle: headerTitle,
+                          downloader: downloader,
+                          currentSongs: currentSongs,
+                          lang: lang,
+                        )
+                      : null,
+                  drawer: isMobile
+                      ? Drawer(
+                          backgroundColor: Colors.black,
+                          child: _buildSidebarContent(
+                            playlistsAsync,
+                            allFolders,
+                            playlistSongsMap,
+                            isDrawer: true,
+                            width: 270,
+                            lang: lang,
+                          ),
+                        )
+                      : null,
+                  body: Column(
+                    children: [
+                      if (isDesktopPlatform)
+                        DesktopTitleBar(
+                          isSettingsOpen: _currentView == SelectedView.settings,
+                          onSettingsPressed: _toggleSettingsView,
+                          searchController: _globalSearchController,
+                          searchFocusNode: _globalSearchFocusNode,
+                          onSearchTap: () => _openSearch(requestFocus: false),
+                          onSearchChanged: _onGlobalSearchChanged,
+                          onClearSearch: _clearGlobalSearch,
+                          canGoBack: _backStack.isNotEmpty,
+                          canGoForward: _forwardStack.isNotEmpty,
+                          onBack: _goBack,
+                          onForward: _goForward,
+                        ),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            if (!isMobile) ...[
+                              RepaintBoundary(
+                                child: _buildSidebarContent(
+                                  playlistsAsync,
+                                  allFolders,
+                                  playlistSongsMap,
+                                  isDrawer: false,
+                                  width: effectiveLeftWidth,
+                                  lang: lang,
+                                ),
+                              ),
+                              _ResizableDivider(
+                                onDragStart: () => _dragStartLeftWidth = effectiveLeftWidth,
+                                onDragOffset: (totalDx) {
+                                  setState(() {
+                                    final maxAllowed = (totalWidth -
+                                            _minCenterWidth -
+                                            (showRightPanel ? effectiveRightWidth + 12.0 : 6.0))
+                                        .clamp(_minLeftWidth, _maxLeftWidth);
+                                    _leftSidebarWidth = (_dragStartLeftWidth + totalDx)
+                                        .clamp(_minLeftWidth, maxAllowed);
+                                  });
+                                },
+                              ),
+                            ],
+                            Expanded(
+                              child: RepaintBoundary(child: buildCenterContent()),
+                            ),
+                            if (showRightPanel) ...[
+                              _ResizableDivider(
+                                onDragStart: () => _dragStartRightWidth = effectiveRightWidth,
+                                onDragOffset: (totalDx) {
+                                  setState(() {
+                                    final maxAllowed = (totalWidth -
+                                            _minCenterWidth -
+                                            effectiveLeftWidth -
+                                            12.0)
+                                        .clamp(_minRightWidth, _maxRightWidth);
+                                    _rightPanelWidth = (_dragStartRightWidth - totalDx)
+                                        .clamp(_minRightWidth, maxAllowed);
+                                  });
+                                },
+                              ),
+                              RepaintBoundary(
+                                child: NowPlayingPanel(
+                                  width: effectiveRightWidth,
+                                  isLyricsOpen: _currentView == SelectedView.lyrics,
+                                  onOpenArtist: _openArtist,
+                                  onOpenLyrics: _toggleLyricsView,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      PlayerBar(
+                        isLyricsOpen: _currentView == SelectedView.lyrics,
+                        onToggleLyrics: _toggleLyricsView,
+                        onOpenContext: () => _openCurrentPlaybackContext(allPlaylists),
+                      ),
+                    ],
                   ),
-                  PlayerBar(
-                    isLyricsOpen: _currentView == SelectedView.lyrics,
-                    onToggleLyrics: _toggleLyricsView,
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
+                );
+              },
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -4027,6 +4145,7 @@ class _ResizableDividerState extends State<_ResizableDivider> {
   @override
   Widget build(BuildContext context) {
     final bool active = _isHovered || _isDragging;
+    final accent = Theme.of(context).colorScheme.primary;
 
     return MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
@@ -4053,7 +4172,7 @@ class _ResizableDividerState extends State<_ResizableDivider> {
             duration: const Duration(milliseconds: 120),
             width: active ? 2.5 : 1.0,
             color: _isDragging
-                ? const Color(0xFF1DB954)
+                ? accent
                 : (active ? Colors.white38 : const Color(0xFF1F1F1F)),
           ),
         ),
@@ -4282,6 +4401,7 @@ class _FastMusicScrollbarState extends State<_FastMusicScrollbar> {
 
   @override
   Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
     final childWithoutDefaultScrollbar = ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: widget.child,
@@ -4380,7 +4500,7 @@ class _FastMusicScrollbarState extends State<_FastMusicScrollbar> {
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1DB954),
+                          color: accent,
                           borderRadius: BorderRadius.circular(20),
                           boxShadow: [
                             BoxShadow(
@@ -4486,7 +4606,7 @@ class _FastMusicScrollbarState extends State<_FastMusicScrollbar> {
                               height: thumbHeight,
                               decoration: BoxDecoration(
                                 color: _isDragging
-                                    ? const Color(0xFF1DB954)
+                                    ? accent
                                     : (_isHovering
                                         ? Colors.white.withValues(alpha: 0.7)
                                         : Colors.white.withValues(alpha: 0.35)),

@@ -8,16 +8,22 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../data/database.dart';
+import 'app_settings_service.dart';
+
+enum PlaybackContextType { library, playlist, album, artist, search, recents, onlineDetail }
 
 class AudioPlayerService extends ChangeNotifier {
   static Future<_MusicAudioHandler>? _androidHandlerFuture;
 
   final AudioPlayer _player = AudioPlayer();
   final AppDatabase? _db;
+  final AppSettingsService? _settings;
   final StreamController<String> _errorController = StreamController<String>.broadcast();
 
   Song? _currentSong;
   String _currentContextName = 'Biblioteca Local';
+  PlaybackContextType _currentContextType = PlaybackContextType.library;
+  String? _currentContextId;
   List<Song> _originalContext = [];
   List<Song> _upNextContext = [];
   final List<Song> _priorityQueue = [];
@@ -50,6 +56,8 @@ class AudioPlayerService extends ChangeNotifier {
   AudioPlayer get player => _player;
   Song? get currentSong => _currentSong;
   String get currentContextName => _currentContextName;
+  PlaybackContextType get currentContextType => _currentContextType;
+  String? get currentContextId => _currentContextId;
   bool get isPlaying => _player.playing;
   bool get isShuffle => _isShuffle;
   LoopMode get loopMode => _loopMode;
@@ -60,7 +68,9 @@ class AudioPlayerService extends ChangeNotifier {
   Song? get nextSong {
     if (_priorityQueue.isNotEmpty) return _priorityQueue.first;
     if (_upNextContext.isNotEmpty) return _upNextContext.first;
-    if (_loopMode == LoopMode.all && _originalContext.isNotEmpty) {
+    final bool autoRepeat = _loopMode == LoopMode.all ||
+        (_settings?.queueEndBehavior == QueueEndBehavior.repeatAll);
+    if (autoRepeat && _originalContext.isNotEmpty) {
       return _originalContext.first;
     }
     return null;
@@ -81,7 +91,7 @@ class AudioPlayerService extends ChangeNotifier {
     return Duration.zero;
   }
 
-  AudioPlayerService([this._db]) {
+  AudioPlayerService([this._db, this._settings]) {
     _playerStateSub = _player.playerStateStream.listen((state) {
       final justCompleted = state.processingState == ProcessingState.completed &&
           _lastProcessingState != ProcessingState.completed;
@@ -145,6 +155,8 @@ class AudioPlayerService extends ChangeNotifier {
     return {
       'currentSongId': _currentSong?.id,
       'contextName': _currentContextName,
+      'contextType': _currentContextType.name,
+      'contextId': _currentContextId,
       'positionMs': _effectivePositionMs,
       'durationMs': currentDuration.inMilliseconds,
       'volume': _currentVolume,
@@ -206,6 +218,25 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> _restoreState() async {
     final restoreToken = _loadToken;
     try {
+      if (_settings != null && !_settings.isLoaded) {
+        final completer = Completer<void>();
+        void listener() {
+          if (_settings.isLoaded && !completer.isCompleted) {
+            completer.complete();
+          }
+        }
+        _settings.addListener(listener);
+        await completer.future.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
+        _settings.removeListener(listener);
+      }
+
+      if (_settings != null && !_settings.rememberLastSession) {
+        return;
+      }
+
       final file = await _getStateFile();
       File? sourceFile;
       if (file.existsSync() && file.lengthSync() > 2) {
@@ -228,6 +259,13 @@ class AudioPlayerService extends ChangeNotifier {
       if (savedContextName != null && savedContextName.trim().isNotEmpty) {
         _currentContextName = savedContextName;
       }
+
+      final savedContextType = data['contextType']?.toString();
+      _currentContextType = PlaybackContextType.values.firstWhere(
+        (t) => t.name == savedContextType,
+        orElse: () => PlaybackContextType.library,
+      );
+      _currentContextId = data['contextId']?.toString();
 
       final savedVolume = (data['volume'] as num?)?.toDouble();
       if (savedVolume != null) {
@@ -358,7 +396,7 @@ class AudioPlayerService extends ChangeNotifier {
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.mimusica.app.channel.audio',
           androidNotificationChannelName: 'Reproducción de música',
-          androidNotificationOngoing: true,
+          androidNotificationOngoing: false,
           androidStopForegroundOnPause: true,
           androidNotificationIcon: 'mipmap/ic_launcher',
         ),
@@ -405,6 +443,21 @@ class AudioPlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> stopForAppExit() async {
+    if (_player.position.inMilliseconds > 0) {
+      _lastKnownPositionMs = _player.position.inMilliseconds;
+    }
+    await saveStateNow();
+    _loadToken++;
+    _isLoadingTrack = false;
+    try {
+      await _player.pause();
+      await _player.stop();
+    } catch (_) {}
+    _androidHandler?.markStopped();
+    notifyListeners();
+  }
+
   Future<void> removeSongById(String songId) async {
     _priorityQueue.removeWhere((s) => s.id == songId);
     _upNextContext.removeWhere((s) => s.id == songId);
@@ -424,6 +477,8 @@ class AudioPlayerService extends ChangeNotifier {
     Song song, {
     List<Song>? currentQueue,
     String? contextName,
+    PlaybackContextType? contextType,
+    String? contextId,
   }) async {
     if (song.localFilePath == null || !File(song.localFilePath!).existsSync()) {
       return;
@@ -432,6 +487,10 @@ class AudioPlayerService extends ChangeNotifier {
     _isRestoring = false;
     if (contextName != null && contextName.trim().isNotEmpty) {
       _currentContextName = contextName.trim();
+    }
+    if (contextType != null) {
+      _currentContextType = contextType;
+      _currentContextId = contextId;
     }
 
     if (_currentSong != null && _currentSong!.id != song.id) {
@@ -488,7 +547,6 @@ class AudioPlayerService extends ChangeNotifier {
         song.durationSeconds > 0 ? Duration(seconds: song.durationSeconds) : Duration.zero;
     notifyListeners();
 
-    // Registra la reproducción para la fila "Recientes"
     if (_db != null) {
       unawaited(_db.markSongPlayed(song.id));
     }
@@ -545,6 +603,7 @@ class AudioPlayerService extends ChangeNotifier {
       );
     } catch (e) {
       debugPrint('Error reproduciendo ${song.title}: $e');
+      _settings?.addLog('Reproductor', 'Error reproduciendo "${song.title}": $e');
       if (token == _loadToken) {
         _currentTrackFailed = true;
         _isLoadingTrack = false;
@@ -585,7 +644,7 @@ class AudioPlayerService extends ChangeNotifier {
     notifyListeners();
     return localSongs.length;
   }
-  
+
   void removeFromPriorityQueue(int index) {
     if (index < 0 || index >= _priorityQueue.length) return;
     _priorityQueue.removeAt(index);
@@ -699,7 +758,9 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
 
-    if (_originalContext.isNotEmpty && (_loopMode == LoopMode.all || !fromAutoComplete)) {
+    final bool autoRepeat = _loopMode == LoopMode.all ||
+        (_settings?.queueEndBehavior == QueueEndBehavior.repeatAll);
+    if (_originalContext.isNotEmpty && (autoRepeat || !fromAutoComplete)) {
       final pool = List<Song>.from(_originalContext);
       if (_isShuffle) {
         pool.shuffle(Random());
@@ -828,6 +889,16 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  void markStopped() {
+    playbackState.add(
+      playbackState.value.copyWith(
+        controls: const [],
+        processingState: AudioProcessingState.idle,
+        playing: false,
+      ),
+    );
+  }
+
   void syncPlaybackState() {
     final player = _service.player;
     final playing = player.playing;
@@ -864,8 +935,8 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> onTaskRemoved() async {
-    await _service.saveStateNow();
-    await super.onTaskRemoved();
+    await _service.stopForAppExit();
+    await super.stop();
   }
 
   @override
@@ -885,8 +956,7 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
-    await _service.saveStateNow();
-    await _service.pause();
+    await _service.stopForAppExit();
     await super.stop();
   }
 }

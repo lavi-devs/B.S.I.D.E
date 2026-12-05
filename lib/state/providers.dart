@@ -2,13 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import '../data/database.dart';
 import '../services/app_settings_service.dart';
-import '../services/local_scanner_service.dart';
 import '../services/audio_player_service.dart';
+import '../services/downloader_service.dart';
+import '../services/local_scanner_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/metadata_service.dart';
 import '../services/online_search_service.dart';
 import '../services/playlist_importer_service.dart';
-import '../services/downloader_service.dart';
 import '../services/sleep_timer_service.dart';
 
 final appSettingsProvider = Provider<AppSettingsService>((ref) {
@@ -51,7 +51,8 @@ final playlistImporterProvider = Provider<PlaylistImporterService>((ref) {
 final downloaderProvider = Provider<DownloaderService>((ref) {
   final db = ref.watch(databaseProvider);
   final settings = ref.watch(appSettingsProvider);
-  final service = DownloaderService(db, settings);
+  final lyrics = ref.watch(lyricsServiceProvider);
+  final service = DownloaderService(db, settings, lyrics);
   ref.onDispose(() => service.dispose());
   return service;
 });
@@ -83,7 +84,8 @@ final playlistSongsMapStreamProvider = StreamProvider<PlaylistSongsMap>((ref) {
 
 final audioPlayerProvider = Provider<AudioPlayerService>((ref) {
   final db = ref.watch(databaseProvider);
-  final service = AudioPlayerService(db);
+  final settings = ref.watch(appSettingsProvider);
+  final service = AudioPlayerService(db, settings);
   ref.onDispose(() => service.dispose());
   return service;
 });

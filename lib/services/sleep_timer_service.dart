@@ -95,7 +95,7 @@ class SleepTimerService extends ChangeNotifier {
     _clearInternal();
     notifyListeners();
     if (_audioService.isPlaying) {
-      await _audioService.togglePlayPause();
+      await _audioService.pause();
     }
   }
 

@@ -143,7 +143,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   Widget build(BuildContext context) {
     ref.watch(playerStateStreamProvider);
     final audioService = ref.watch(audioPlayerProvider);
+    final settings = ref.watch(appSettingsProvider);
     final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
+    final accent = Theme.of(context).colorScheme.primary;
 
     Song? currentSong = audioService.currentSong;
     if (currentSong != null) {
@@ -168,17 +170,20 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       _lineKeys = const [];
     }
 
+    final topGradient = Color.lerp(const Color(0xFF121212), accent, 0.24)!;
+    final midGradient = Color.lerp(const Color(0xFF121212), accent, 0.09)!;
+
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xFF1A3A2A),
-            Color(0xFF121E18),
-            Color(0xFF121212),
+            topGradient,
+            midGradient,
+            const Color(0xFF121212),
           ],
-          stops: [0.0, 0.35, 1.0],
+          stops: const [0.0, 0.35, 1.0],
         ),
       ),
       child: currentSong == null
@@ -277,9 +282,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.bold,
-                                    color: _lyricsData!.offsetMs == 0
-                                        ? Colors.white70
-                                        : const Color(0xFF1DB954),
+                                    color: _lyricsData!.offsetMs == 0 ? Colors.white70 : accent,
                                   ),
                                 ),
                               ),
@@ -315,22 +318,33 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
 
                 // Cuerpo principal de la letra
                 Expanded(
-                  child: _buildBody(currentSong),
+                  child: ListenableBuilder(
+                    listenable: settings,
+                    builder: (context, _) => _buildBody(
+                      currentSong!,
+                      accent: accent,
+                      baseFontSize: settings.lyricsFontSize,
+                    ),
+                  ),
                 ),
               ],
             ),
     );
   }
 
-  Widget _buildBody(Song currentSong) {
+  Widget _buildBody(
+    Song currentSong, {
+    required Color accent,
+    required double baseFontSize,
+  }) {
     if (_isLoading) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(color: Color(0xFF1DB954)),
-            SizedBox(height: 14),
-            Text(
+            CircularProgressIndicator(color: accent),
+            const SizedBox(height: 14),
+            const Text(
               'Buscando letra sincronizada...',
               style: TextStyle(color: Colors.white70, fontSize: 14),
             ),
@@ -367,7 +381,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
               const SizedBox(height: 16),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1DB954),
+                  backgroundColor: accent,
                   foregroundColor: Colors.black,
                 ),
                 onPressed: () => _loadLyricsFor(currentSong, forceRefresh: true),
@@ -381,18 +395,18 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     }
 
     if (data.isInstrumental && !data.hasSynced && !data.hasPlain) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.piano, size: 56, color: Color(0xFF1DB954)),
-            SizedBox(height: 12),
-            Text(
+            Icon(Icons.piano, size: 56, color: accent),
+            const SizedBox(height: 12),
+            const Text(
               'Esta canción es instrumental',
               style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
             ),
-            SizedBox(height: 6),
-            Text(
+            const SizedBox(height: 6),
+            const Text(
               'Disfruta de la música.',
               style: TextStyle(color: Colors.white60, fontSize: 13),
             ),
@@ -455,6 +469,10 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                               ? Colors.white.withValues(alpha: 0.42)
                               : Colors.white.withValues(alpha: 0.68));
 
+                      final double lineFontSize = isActive
+                          ? baseFontSize + (widget.isMobile ? 4.0 : 6.0)
+                          : baseFontSize;
+
                       return Container(
                         key: index < _lineKeys.length ? _lineKeys[index] : null,
                         width: double.infinity,
@@ -475,9 +493,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                               curve: Curves.easeOut,
                               style: TextStyle(
                                 color: textColor,
-                                fontSize: widget.isMobile
-                                    ? (isActive ? 22 : 19)
-                                    : (isActive ? 28 : 23),
+                                fontSize: lineFontSize,
                                 fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
                                 height: 1.35,
                               ),
@@ -491,14 +507,13 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 ),
               ),
 
-              // Botón flotante para volver al verso activo si el usuario hizo scroll manual
               if (_userScrolledAway && activeIndex >= 0)
                 Positioned(
                   right: 20,
                   bottom: 20,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1DB954),
+                      backgroundColor: accent,
                       foregroundColor: Colors.black,
                       elevation: 6,
                       shape: RoundedRectangleBorder(
@@ -551,7 +566,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
             data.plainLyrics!,
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.9),
-              fontSize: widget.isMobile ? 18 : 21,
+              fontSize: baseFontSize,
               fontWeight: FontWeight.w500,
               height: 1.6,
             ),

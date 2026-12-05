@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 enum DownloadQuality { high, balanced, saver }
 enum QueueEndBehavior { stop, repeatAll }
 enum AccentColorPreset { green, blue, purple, orange, pink, dynamicCover }
+enum AppLanguage { esEs, en, de }
 
 class AppLogEntry {
   final DateTime timestamp;
@@ -38,7 +39,6 @@ class AppLogEntry {
 class AppSettingsService extends ChangeNotifier {
   static const int _maxLogEntries = 150;
 
-  // 1. Reproducción y Audio
   bool _rememberLastSession = true;
   double _crossfadeSeconds = 0.0;
   bool _pauseOnAudioDisconnect = true;
@@ -46,23 +46,24 @@ class AppSettingsService extends ChangeNotifier {
   bool _skipSilence = false;
   QueueEndBehavior _queueEndBehavior = QueueEndBehavior.stop;
 
-  // 2. Descargas y Motor (yt-dlp)
   DownloadQuality _downloadQuality = DownloadQuality.high;
   int _maxConcurrentDownloads = Platform.isWindows ? 4 : 3;
   bool _wifiOnlyDownloads = false;
   String? _customDownloadPath;
 
-  // 4. Biblioteca, Metadatos y Letras
   bool _autoEnrichMetadata = true;
   bool _autoFetchLyrics = true;
   double _lyricsFontSize = 20.0;
 
-  // 5. Apariencia e Interfaz
   AccentColorPreset _accentPreset = AccentColorPreset.green;
   bool _enableMarquee = true;
   bool _offlineOnlyMode = false;
 
-  // 6. Registro de errores
+  AppLanguage _language = AppLanguage.esEs;
+
+  bool _storageLimitEnabled = false;
+  double _storageLimitGb = 5.0;
+
   final List<AppLogEntry> _logs = [];
   bool _loaded = false;
 
@@ -71,8 +72,6 @@ class AppSettingsService extends ChangeNotifier {
   }
 
   bool get isLoaded => _loaded;
-
-  // Getters
   bool get rememberLastSession => _rememberLastSession;
   double get crossfadeSeconds => _crossfadeSeconds;
   bool get pauseOnAudioDisconnect => _pauseOnAudioDisconnect;
@@ -93,6 +92,26 @@ class AppSettingsService extends ChangeNotifier {
   bool get enableMarquee => _enableMarquee;
   bool get offlineOnlyMode => _offlineOnlyMode;
 
+  AppLanguage get language => _language;
+
+  bool get storageLimitEnabled => _storageLimitEnabled;
+  double get storageLimitGb => _storageLimitGb;
+  int get storageLimitBytes => (_storageLimitGb * 1024 * 1024 * 1024).round();
+
+  double get estimatedMbPerSong {
+    switch (_downloadQuality) {
+      case DownloadQuality.high:
+        return 6.5;
+      case DownloadQuality.balanced:
+        return 5.0;
+      case DownloadQuality.saver:
+        return 3.4;
+    }
+  }
+
+  int get estimatedSongsForLimit =>
+      ((_storageLimitGb * 1024.0) / estimatedMbPerSong).round();
+
   List<AppLogEntry> get logs => List.unmodifiable(_logs);
 
   Color get accentColor {
@@ -111,56 +130,37 @@ class AppSettingsService extends ChangeNotifier {
     }
   }
 
-  // Setters con persistencia automática
-  Future<void> setRememberLastSession(bool value) =>
-      _update(() => _rememberLastSession = value);
+  Future<void> setRememberLastSession(bool v) => _update(() => _rememberLastSession = v);
+  Future<void> setCrossfadeSeconds(double v) =>
+      _update(() => _crossfadeSeconds = v.clamp(0.0, 12.0));
+  Future<void> setPauseOnAudioDisconnect(bool v) => _update(() => _pauseOnAudioDisconnect = v);
+  Future<void> setNormalizeVolume(bool v) => _update(() => _normalizeVolume = v);
+  Future<void> setSkipSilence(bool v) => _update(() => _skipSilence = v);
+  Future<void> setQueueEndBehavior(QueueEndBehavior v) => _update(() => _queueEndBehavior = v);
 
-  Future<void> setCrossfadeSeconds(double value) =>
-      _update(() => _crossfadeSeconds = value.clamp(0.0, 12.0));
-
-  Future<void> setPauseOnAudioDisconnect(bool value) =>
-      _update(() => _pauseOnAudioDisconnect = value);
-
-  Future<void> setNormalizeVolume(bool value) =>
-      _update(() => _normalizeVolume = value);
-
-  Future<void> setSkipSilence(bool value) =>
-      _update(() => _skipSilence = value);
-
-  Future<void> setQueueEndBehavior(QueueEndBehavior value) =>
-      _update(() => _queueEndBehavior = value);
-
-  Future<void> setDownloadQuality(DownloadQuality value) =>
-      _update(() => _downloadQuality = value);
-
-  Future<void> setMaxConcurrentDownloads(int value) =>
-      _update(() => _maxConcurrentDownloads = value.clamp(1, 6));
-
-  Future<void> setWifiOnlyDownloads(bool value) =>
-      _update(() => _wifiOnlyDownloads = value);
-
+  Future<void> setDownloadQuality(DownloadQuality v) => _update(() => _downloadQuality = v);
+  Future<void> setMaxConcurrentDownloads(int v) =>
+      _update(() => _maxConcurrentDownloads = v.clamp(1, 6));
+  Future<void> setWifiOnlyDownloads(bool v) => _update(() => _wifiOnlyDownloads = v);
   Future<void> setCustomDownloadPath(String? path) => _update(() {
         final trimmed = path?.trim();
         _customDownloadPath = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
       });
 
-  Future<void> setAutoEnrichMetadata(bool value) =>
-      _update(() => _autoEnrichMetadata = value);
+  Future<void> setAutoEnrichMetadata(bool v) => _update(() => _autoEnrichMetadata = v);
+  Future<void> setAutoFetchLyrics(bool v) => _update(() => _autoFetchLyrics = v);
+  Future<void> setLyricsFontSize(double v) =>
+      _update(() => _lyricsFontSize = v.clamp(14.0, 32.0));
 
-  Future<void> setAutoFetchLyrics(bool value) =>
-      _update(() => _autoFetchLyrics = value);
+  Future<void> setAccentPreset(AccentColorPreset v) => _update(() => _accentPreset = v);
+  Future<void> setEnableMarquee(bool v) => _update(() => _enableMarquee = v);
+  Future<void> setOfflineOnlyMode(bool v) => _update(() => _offlineOnlyMode = v);
 
-  Future<void> setLyricsFontSize(double value) =>
-      _update(() => _lyricsFontSize = value.clamp(14.0, 28.0));
+  Future<void> setLanguage(AppLanguage v) => _update(() => _language = v);
 
-  Future<void> setAccentPreset(AccentColorPreset value) =>
-      _update(() => _accentPreset = value);
-
-  Future<void> setEnableMarquee(bool value) =>
-      _update(() => _enableMarquee = value);
-
-  Future<void> setOfflineOnlyMode(bool value) =>
-      _update(() => _offlineOnlyMode = value);
+  Future<void> setStorageLimitEnabled(bool v) => _update(() => _storageLimitEnabled = v);
+  Future<void> setStorageLimitGb(double v) =>
+      _update(() => _storageLimitGb = (v.clamp(0.5, 64.0) * 2).round() / 2.0);
 
   Future<Directory> getDefaultDownloadDirectory() async {
     final docsDir = await getApplicationDocumentsDirectory();
@@ -172,22 +172,33 @@ class AppSettingsService extends ChangeNotifier {
     if (custom != null && custom.isNotEmpty) {
       final dir = Directory(custom);
       try {
-        if (!await dir.exists()) {
-          await dir.create(recursive: true);
-        }
+        if (!await dir.exists()) await dir.create(recursive: true);
         return dir;
       } catch (e) {
         addLog('Descargas', 'No se pudo usar la carpeta personalizada ($custom): $e');
       }
     }
     final defaultDir = await getDefaultDownloadDirectory();
-    if (!await defaultDir.exists()) {
-      await defaultDir.create(recursive: true);
-    }
+    if (!await defaultDir.exists()) await defaultDir.create(recursive: true);
     return defaultDir;
   }
 
-  /// Comprueba en Android si existe una interfaz Wi-Fi o Ethernet activa
+  Future<int> getDownloadsDirectoryBytes() async {
+    int total = 0;
+    try {
+      final dir = await resolveDownloadDirectory();
+      if (!await dir.exists()) return 0;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    return total;
+  }
+
   Future<bool> isWifiConnected() async {
     if (!Platform.isAndroid) return true;
     try {
@@ -214,14 +225,9 @@ class AppSettingsService extends ChangeNotifier {
   void addLog(String source, String message) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return;
-
     _logs.insert(
       0,
-      AppLogEntry(
-        timestamp: DateTime.now(),
-        source: source,
-        message: trimmed,
-      ),
+      AppLogEntry(timestamp: DateTime.now(), source: source, message: trimmed),
     );
     if (_logs.length > _maxLogEntries) {
       _logs.removeRange(_maxLogEntries, _logs.length);
@@ -256,9 +262,8 @@ class AppSettingsService extends ChangeNotifier {
     try {
       final file = await _settingsFile();
       if (await file.exists()) {
-        final raw = await file.readAsString();
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map) {
           _rememberLastSession = decoded['rememberLastSession'] as bool? ?? true;
           _crossfadeSeconds =
               ((decoded['crossfadeSeconds'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 12.0);
@@ -270,16 +275,14 @@ class AppSettingsService extends ChangeNotifier {
             decoded['queueEndBehavior']?.toString(),
             QueueEndBehavior.stop,
           );
-
           _downloadQuality = _parseEnum(
             DownloadQuality.values,
             decoded['downloadQuality']?.toString(),
             DownloadQuality.high,
           );
-          _maxConcurrentDownloads =
-              ((decoded['maxConcurrentDownloads'] as num?)?.toInt() ??
-                      (Platform.isWindows ? 4 : 3))
-                  .clamp(1, 6);
+          _maxConcurrentDownloads = ((decoded['maxConcurrentDownloads'] as num?)?.toInt() ??
+                  (Platform.isWindows ? 4 : 3))
+              .clamp(1, 6);
           _wifiOnlyDownloads = decoded['wifiOnlyDownloads'] as bool? ?? false;
           final savedPath = decoded['customDownloadPath']?.toString().trim();
           _customDownloadPath = (savedPath == null || savedPath.isEmpty) ? null : savedPath;
@@ -287,7 +290,7 @@ class AppSettingsService extends ChangeNotifier {
           _autoEnrichMetadata = decoded['autoEnrichMetadata'] as bool? ?? true;
           _autoFetchLyrics = decoded['autoFetchLyrics'] as bool? ?? true;
           _lyricsFontSize =
-              ((decoded['lyricsFontSize'] as num?)?.toDouble() ?? 20.0).clamp(14.0, 28.0);
+              ((decoded['lyricsFontSize'] as num?)?.toDouble() ?? 20.0).clamp(14.0, 32.0);
 
           _accentPreset = _parseEnum(
             AccentColorPreset.values,
@@ -296,6 +299,14 @@ class AppSettingsService extends ChangeNotifier {
           );
           _enableMarquee = decoded['enableMarquee'] as bool? ?? true;
           _offlineOnlyMode = decoded['offlineOnlyMode'] as bool? ?? false;
+          _language = _parseEnum(
+            AppLanguage.values,
+            decoded['language']?.toString(),
+            AppLanguage.esEs,
+          );
+          _storageLimitEnabled = decoded['storageLimitEnabled'] as bool? ?? false;
+          _storageLimitGb =
+              ((decoded['storageLimitGb'] as num?)?.toDouble() ?? 5.0).clamp(0.5, 64.0);
         }
       }
     } catch (e) {
@@ -305,17 +316,12 @@ class AppSettingsService extends ChangeNotifier {
     try {
       final logFile = await _logsFile();
       if (await logFile.exists()) {
-        final raw = await logFile.readAsString();
-        final decoded = jsonDecode(raw);
+        final decoded = jsonDecode(await logFile.readAsString());
         if (decoded is List) {
           _logs.clear();
           for (final item in decoded) {
             if (item is Map) {
-              _logs.add(
-                AppLogEntry.fromJson(
-                  Map<String, dynamic>.from(item),
-                ),
-              );
+              _logs.add(AppLogEntry.fromJson(Map<String, dynamic>.from(item)));
               if (_logs.length >= _maxLogEntries) break;
             }
           }
@@ -332,25 +338,30 @@ class AppSettingsService extends ChangeNotifier {
   Future<void> _saveToDisk() async {
     try {
       final file = await _settingsFile();
-      final payload = {
-        'rememberLastSession': _rememberLastSession,
-        'crossfadeSeconds': _crossfadeSeconds,
-        'pauseOnAudioDisconnect': _pauseOnAudioDisconnect,
-        'normalizeVolume': _normalizeVolume,
-        'skipSilence': _skipSilence,
-        'queueEndBehavior': _queueEndBehavior.name,
-        'downloadQuality': _downloadQuality.name,
-        'maxConcurrentDownloads': _maxConcurrentDownloads,
-        'wifiOnlyDownloads': _wifiOnlyDownloads,
-        'customDownloadPath': _customDownloadPath,
-        'autoEnrichMetadata': _autoEnrichMetadata,
-        'autoFetchLyrics': _autoFetchLyrics,
-        'lyricsFontSize': _lyricsFontSize,
-        'accentPreset': _accentPreset.name,
-        'enableMarquee': _enableMarquee,
-        'offlineOnlyMode': _offlineOnlyMode,
-      };
-      await file.writeAsString(jsonEncode(payload), flush: true);
+      await file.writeAsString(
+        jsonEncode({
+          'rememberLastSession': _rememberLastSession,
+          'crossfadeSeconds': _crossfadeSeconds,
+          'pauseOnAudioDisconnect': _pauseOnAudioDisconnect,
+          'normalizeVolume': _normalizeVolume,
+          'skipSilence': _skipSilence,
+          'queueEndBehavior': _queueEndBehavior.name,
+          'downloadQuality': _downloadQuality.name,
+          'maxConcurrentDownloads': _maxConcurrentDownloads,
+          'wifiOnlyDownloads': _wifiOnlyDownloads,
+          'customDownloadPath': _customDownloadPath,
+          'autoEnrichMetadata': _autoEnrichMetadata,
+          'autoFetchLyrics': _autoFetchLyrics,
+          'lyricsFontSize': _lyricsFontSize,
+          'accentPreset': _accentPreset.name,
+          'enableMarquee': _enableMarquee,
+          'offlineOnlyMode': _offlineOnlyMode,
+          'language': _language.name,
+          'storageLimitEnabled': _storageLimitEnabled,
+          'storageLimitGb': _storageLimitGb,
+        }),
+        flush: true,
+      );
     } catch (e) {
       debugPrint('Error guardando ajustes: $e');
     }
