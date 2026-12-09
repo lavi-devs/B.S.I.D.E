@@ -3360,6 +3360,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(syncServiceProvider);
     ref.watch(playerStateStreamProvider);
     final settings = ref.watch(appSettingsProvider);
     final playlistsAsync = ref.watch(playlistsStreamProvider);

@@ -35,6 +35,103 @@ class AppStrings {
     }
   }
 
+  static String syncForgetConfirm(AppLanguage lang, String nickname) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return '¿Seguro que quieres olvidar "$nickname"? Tendrás que introducir un nuevo código de 6 dígitos si quieres sincronizarlo otra vez.';
+      case AppLanguage.en:
+        return 'Are you sure you want to forget "$nickname"? You will need to enter a new 6-digit code to sync with it again.';
+      case AppLanguage.de:
+        return 'Möchtest du „$nickname“ wirklich vergessen? Für eine erneute Synchronisierung musst du wieder einen 6-stelligen Code eingeben.';
+    }
+  }
+
+  static String syncConnectingTo(
+    AppLanguage lang,
+    String name,
+    String ip,
+    int port,
+  ) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Conectando con $name ($ip:$port)';
+      case AppLanguage.en:
+        return 'Connecting to $name ($ip:$port)';
+      case AppLanguage.de:
+        return 'Verbinde mit $name ($ip:$port)';
+    }
+  }
+
+  static String syncPairedWith(AppLanguage lang, String nickname) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Vinculado con $nickname';
+      case AppLanguage.en:
+        return 'Paired with $nickname';
+      case AppLanguage.de:
+        return 'Gekoppelt mit $nickname';
+    }
+  }
+
+  static String syncSyncedWith(
+    AppLanguage lang,
+    String nickname,
+    String summary,
+  ) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Sincronizado con $nickname: $summary';
+      case AppLanguage.en:
+        return 'Synced with $nickname: $summary';
+      case AppLanguage.de:
+        return 'Synchronisiert mit $nickname: $summary';
+    }
+  }
+
+  static String syncTodayAt(AppLanguage lang, String time) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Hoy, $time';
+      case AppLanguage.en:
+        return 'Today, $time';
+      case AppLanguage.de:
+        return 'Heute, $time';
+    }
+  }
+
+  static String syncYesterdayAt(AppLanguage lang, String time) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Ayer, $time';
+      case AppLanguage.en:
+        return 'Yesterday, $time';
+      case AppLanguage.de:
+        return 'Gestern, $time';
+    }
+  }
+
+  static String syncDaysAgo(AppLanguage lang, int days) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Hace $days días';
+      case AppLanguage.en:
+        return '$days days ago';
+      case AppLanguage.de:
+        return 'Vor $days Tagen';
+    }
+  }
+
+  static String syncSavedDevicesHeader(AppLanguage lang, int count) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'DISPOSITIVOS GUARDADOS ($count)';
+      case AppLanguage.en:
+        return 'SAVED DEVICES ($count)';
+      case AppLanguage.de:
+        return 'GESPEICHERTE GERÄTE ($count)';
+    }
+  }
+
   static const Map<AppLanguage, Map<String, String>> _translations = {
     AppLanguage.esEs: {
       // Navegación y barra superior
@@ -49,6 +146,10 @@ class AppStrings {
       'restore': 'Restaurar',
       'close': 'Cerrar',
       'cancel': 'Cancelar',
+      'save': 'Guardar',
+      'copy': 'Copiar',
+      'next_step': 'Siguiente',
+      'loading_dots': 'Cargando...',
       'clear_search': 'Limpiar búsqueda',
       'search_hint': '¿Qué quieres reproducir?',
       'playing_from': 'REPRODUCIENDO DESDE',
@@ -252,7 +353,7 @@ class AppStrings {
       'sec_downloads': 'Descargas y Motor (yt-dlp)',
       'sec_downloads_sub': 'Calidad, simultáneas, Wi-Fi y carpeta',
       'sec_sync': 'Sincronización (PC ↔ Móvil)',
-      'sec_sync_sub': 'Próximamente...',
+      'sec_sync_sub': 'Wi-Fi local, código QR y dispositivos guardados',
       'sec_library': 'Biblioteca, Metadatos y Letras',
       'sec_library_sub': 'Carpetas escaneadas, portadas y fuente de letras',
       'sec_appearance': 'Apariencia e Interfaz',
@@ -338,6 +439,85 @@ class AppStrings {
       'error_logs': 'Registro de errores (Logs)',
       'view_logs': 'Ver logs',
       'no_logs': 'Sin errores registrados',
+
+      // Sincronización (SyncSectionView)
+      'sync_never': 'Nunca sincronizado',
+      'sync_just_now': 'Hace unos segundos',
+      'sync_this_device_upper': 'ESTE DISPOSITIVO',
+      'sync_this_device_name_title': 'Nombre de este dispositivo',
+      'sync_this_device_name_hint': 'Ej. PC Escritorio, Móvil...',
+      'sync_rename_title': 'Cambiar apodo',
+      'sync_nickname_hint': 'Apodo del dispositivo',
+      'sync_unpair_title': 'Desvincular dispositivo',
+      'sync_unpair': 'Desvincular',
+      'sync_unpaired_snack': 'Dispositivo desvinculado',
+      'sync_no_wifi_snack':
+          'No se detectó una red Wi-Fi local activa. Conéctate al Wi-Fi e inténtalo de nuevo.',
+      'sync_pairing_code_title': 'Código de vinculación',
+      'sync_paired_success': '¡Dispositivo vinculado correctamente!',
+      'sync_host_instructions':
+          'En el otro dispositivo, pulsa "Conectar dispositivo" y escribe este código de 6 dígitos:',
+      'sync_code_6_valid': 'CÓDIGO DE 6 DÍGITOS (VÁLIDO 5 MIN)',
+      'sync_local_address': 'Dirección local:',
+      'sync_new_code': 'Nuevo código',
+      'sync_copied_snack': 'Dirección y código copiados',
+      'sync_code_label': 'Código',
+      'sync_connect_device': 'Conectar dispositivo',
+      'sync_connect_desc':
+          'Elige un dispositivo detectado en tu Wi-Fi, escanea su QR o escribe su IP. Después te pedirá el código de 6 dígitos.',
+      'sync_found_wifi_upper': 'ENCONTRADOS EN TU WI-FI',
+      'sync_searching_wifi':
+          'Buscando dispositivos con Mi Música abierto en este Wi-Fi...',
+      'sync_scan_qr': 'Escanear código QR',
+      'sync_enter_ip_manually': 'Introducir dirección IP manualmente',
+      'sync_enter_ip_short': 'Introducir IP manualmente',
+      'sync_other_device_addr': 'Dirección del otro dispositivo',
+      'sync_ip_address': 'Dirección IP',
+      'sync_ip_hint': 'Ej. 192.168.1.42',
+      'sync_port': 'Puerto',
+      'sync_invalid_ip_port': 'Introduce una IP y puerto válidos.',
+      'sync_pin_dialog_title': 'Código de 6 dígitos',
+      'sync_save_nickname_label': 'Apodo para guardar este dispositivo',
+      'sync_default_direction': 'Dirección por defecto',
+      'sync_dir_bidirectional': 'Bidireccional (↔)',
+      'sync_dir_receive': 'Solo recibir (←)',
+      'sync_dir_send': 'Solo enviar (→)',
+      'sync_audio_files': 'Archivos de audio',
+      'sync_audio_wifi_full_long': 'Incluir locales (Wi-Fi directo)',
+      'sync_audio_wifi_full_short': 'Locales (Wi-Fi)',
+      'sync_audio_cloud_long': 'Solo referencias (CLOUD_ONLY)',
+      'sync_audio_cloud_short': 'Solo CLOUD_ONLY',
+      'sync_auto_sync': 'Sincronización automática',
+      'sync_auto_sync_sub':
+          'Sincroniza solo cuando ambos coinciden en el mismo Wi-Fi',
+      'sync_now_after_pair': 'Sincronizar al terminar de vincular',
+      'sync_enter_6_digits_error':
+          'Introduce los 6 dígitos que ves en el otro dispositivo.',
+      'sync_connect_and_pair': 'Conectar y vincular',
+      'sync_online': 'En línea',
+      'sync_offline': 'Desconectado',
+      'sync_last_sync_prefix': 'Última sync',
+      'sync_direction': 'Dirección',
+      'sync_now': 'Sincronizar ahora',
+      'sync_local_ip_prefix': 'IP local',
+      'sync_no_local_wifi': 'Sin conexión Wi-Fi local',
+      'sync_listening': 'Escucha activa',
+      'sync_inactive': 'Inactivo',
+      'sync_refresh_ip': 'Actualizar IP',
+      'sync_edit_name': 'Editar nombre',
+      'sync_pair_new_upper': 'VINCULAR NUEVO DISPOSITIVO',
+      'sync_show_code_qr': 'Mostrar código / QR',
+      'sync_no_devices_title': 'Aún no hay dispositivos vinculados',
+      'sync_no_devices_desc':
+          'Pulsa "Mostrar código / QR" en uno de los dispositivos y "Conectar dispositivo" en el otro para introducir los 6 dígitos.',
+      'sync_local_net_settings_upper': 'AJUSTES GENERALES DE RED LOCAL',
+      'sync_detect_on_open': 'Detectar dispositivos al abrir la app',
+      'sync_detect_on_open_sub':
+          'Activa el descubrimiento automático por Wi-Fi para ver dispositivos en línea',
+      'sync_notify_auto': 'Notificar al terminar auto-sincronización',
+      'sync_notify_auto_sub':
+          'Muestra un aviso breve con el resumen de cambios recibidos o enviados',
+      'sync_point_qr_hint': 'Apunta al código QR del otro dispositivo',
     },
     AppLanguage.en: {
       // Navigation & title bar
@@ -352,6 +532,10 @@ class AppStrings {
       'restore': 'Restore',
       'close': 'Close',
       'cancel': 'Cancel',
+      'save': 'Save',
+      'copy': 'Copy',
+      'next_step': 'Next',
+      'loading_dots': 'Loading...',
       'clear_search': 'Clear search',
       'search_hint': 'What do you want to play?',
       'playing_from': 'PLAYING FROM',
@@ -554,7 +738,7 @@ class AppStrings {
       'sec_downloads': 'Downloads & Engine (yt-dlp)',
       'sec_downloads_sub': 'Quality, concurrency, Wi-Fi and folder',
       'sec_sync': 'Sync (PC ↔ Mobile)',
-      'sec_sync_sub': 'Coming soon...',
+      'sec_sync_sub': 'Local Wi-Fi, QR code & saved devices',
       'sec_library': 'Library, Metadata & Lyrics',
       'sec_library_sub': 'Scanned folders, artwork and lyrics font size',
       'sec_appearance': 'Appearance & Interface',
@@ -640,6 +824,85 @@ class AppStrings {
       'error_logs': 'Error logs',
       'view_logs': 'View logs',
       'no_logs': 'No errors recorded',
+
+      // Sync (SyncSectionView)
+      'sync_never': 'Never synced',
+      'sync_just_now': 'Just now',
+      'sync_this_device_upper': 'THIS DEVICE',
+      'sync_this_device_name_title': 'Name of this device',
+      'sync_this_device_name_hint': 'e.g. Desktop PC, Phone...',
+      'sync_rename_title': 'Change nickname',
+      'sync_nickname_hint': 'Device nickname',
+      'sync_unpair_title': 'Unpair device',
+      'sync_unpair': 'Unpair',
+      'sync_unpaired_snack': 'Device unpaired',
+      'sync_no_wifi_snack':
+          'No active local Wi-Fi network detected. Connect to Wi-Fi and try again.',
+      'sync_pairing_code_title': 'Pairing code',
+      'sync_paired_success': 'Device paired successfully!',
+      'sync_host_instructions':
+          'On the other device, tap "Connect device" and enter this 6-digit code:',
+      'sync_code_6_valid': '6-DIGIT CODE (VALID 5 MIN)',
+      'sync_local_address': 'Local address:',
+      'sync_new_code': 'New code',
+      'sync_copied_snack': 'Address and code copied',
+      'sync_code_label': 'Code',
+      'sync_connect_device': 'Connect device',
+      'sync_connect_desc':
+          'Pick a device detected on your Wi-Fi, scan its QR code, or enter its IP. You will then be asked for the 6-digit code.',
+      'sync_found_wifi_upper': 'FOUND ON YOUR WI-FI',
+      'sync_searching_wifi':
+          'Searching for devices running Mi Música on this Wi-Fi...',
+      'sync_scan_qr': 'Scan QR code',
+      'sync_enter_ip_manually': 'Enter IP address manually',
+      'sync_enter_ip_short': 'Enter IP manually',
+      'sync_other_device_addr': 'Other device address',
+      'sync_ip_address': 'IP address',
+      'sync_ip_hint': 'e.g. 192.168.1.42',
+      'sync_port': 'Port',
+      'sync_invalid_ip_port': 'Enter a valid IP address and port.',
+      'sync_pin_dialog_title': '6-digit code',
+      'sync_save_nickname_label': 'Nickname to save this device',
+      'sync_default_direction': 'Default direction',
+      'sync_dir_bidirectional': 'Bidirectional (↔)',
+      'sync_dir_receive': 'Receive only (←)',
+      'sync_dir_send': 'Send only (→)',
+      'sync_audio_files': 'Audio files',
+      'sync_audio_wifi_full_long': 'Include local files (direct Wi-Fi)',
+      'sync_audio_wifi_full_short': 'Local (Wi-Fi)',
+      'sync_audio_cloud_long': 'References only (CLOUD_ONLY)',
+      'sync_audio_cloud_short': 'CLOUD_ONLY only',
+      'sync_auto_sync': 'Automatic sync',
+      'sync_auto_sync_sub':
+          'Syncs automatically when both devices are on the same Wi-Fi',
+      'sync_now_after_pair': 'Sync immediately after pairing',
+      'sync_enter_6_digits_error':
+          'Enter the 6 digits shown on the other device.',
+      'sync_connect_and_pair': 'Connect & pair',
+      'sync_online': 'Online',
+      'sync_offline': 'Offline',
+      'sync_last_sync_prefix': 'Last sync',
+      'sync_direction': 'Direction',
+      'sync_now': 'Sync now',
+      'sync_local_ip_prefix': 'Local IP',
+      'sync_no_local_wifi': 'No local Wi-Fi connection',
+      'sync_listening': 'Listening',
+      'sync_inactive': 'Inactive',
+      'sync_refresh_ip': 'Refresh IP',
+      'sync_edit_name': 'Edit name',
+      'sync_pair_new_upper': 'PAIR NEW DEVICE',
+      'sync_show_code_qr': 'Show code / QR',
+      'sync_no_devices_title': 'No paired devices yet',
+      'sync_no_devices_desc':
+          'Tap "Show code / QR" on one device and "Connect device" on the other to enter the 6-digit code.',
+      'sync_local_net_settings_upper': 'GENERAL LOCAL NETWORK SETTINGS',
+      'sync_detect_on_open': 'Detect devices when opening the app',
+      'sync_detect_on_open_sub':
+          'Enables automatic Wi-Fi discovery to see online devices',
+      'sync_notify_auto': 'Notify after auto-sync finishes',
+      'sync_notify_auto_sub':
+          'Shows a brief summary of received or sent changes',
+      'sync_point_qr_hint': 'Point at the QR code on the other device',
     },
     AppLanguage.de: {
       // Navigation & Titelleiste
@@ -654,6 +917,10 @@ class AppStrings {
       'restore': 'Wiederherstellen',
       'close': 'Schließen',
       'cancel': 'Abbrechen',
+      'save': 'Speichern',
+      'copy': 'Kopieren',
+      'next_step': 'Weiter',
+      'loading_dots': 'Wird geladen...',
       'clear_search': 'Suche leeren',
       'search_hint': 'Was möchtest du abspielen?',
       'playing_from': 'WIEDERGABE AUS',
@@ -858,7 +1125,7 @@ class AppStrings {
       'sec_downloads': 'Downloads & Engine (yt-dlp)',
       'sec_downloads_sub': 'Qualität, parallel, WLAN und Ordner',
       'sec_sync': 'Synchronisierung (PC ↔ Mobil)',
-      'sec_sync_sub': 'Demnächst...',
+      'sec_sync_sub': 'Lokales WLAN, QR-Code & gespeicherte Geräte',
       'sec_library': 'Mediathek, Metadaten & Songtexte',
       'sec_library_sub': 'Gescannte Ordner, Cover und Schriftgröße',
       'sec_appearance': 'Darstellung & Oberfläche',
@@ -944,6 +1211,85 @@ class AppStrings {
       'error_logs': 'Fehlerprotokoll (Logs)',
       'view_logs': 'Logs öffnen',
       'no_logs': 'Keine Fehler protokolliert',
+
+      // Synchronisierung (SyncSectionView)
+      'sync_never': 'Noch nie synchronisiert',
+      'sync_just_now': 'Gerade eben',
+      'sync_this_device_upper': 'DIESES GERÄT',
+      'sync_this_device_name_title': 'Name dieses Geräts',
+      'sync_this_device_name_hint': 'z. B. Desktop-PC, Handy...',
+      'sync_rename_title': 'Spitznamen ändern',
+      'sync_nickname_hint': 'Geräte-Spitzname',
+      'sync_unpair_title': 'Gerät entkoppeln',
+      'sync_unpair': 'Entkoppeln',
+      'sync_unpaired_snack': 'Gerät entkoppelt',
+      'sync_no_wifi_snack':
+          'Kein aktives lokales WLAN erkannt. Verbinde dich mit einem WLAN und versuche es erneut.',
+      'sync_pairing_code_title': 'Kopplungscode',
+      'sync_paired_success': 'Gerät erfolgreich gekoppelt!',
+      'sync_host_instructions':
+          'Tippe auf dem anderen Gerät auf „Gerät verbinden“ und gib diesen 6-stelligen Code ein:',
+      'sync_code_6_valid': '6-STELLIGER CODE (5 MIN. GÜLTIG)',
+      'sync_local_address': 'Lokale Adresse:',
+      'sync_new_code': 'Neuer Code',
+      'sync_copied_snack': 'Adresse und Code kopiert',
+      'sync_code_label': 'Code',
+      'sync_connect_device': 'Gerät verbinden',
+      'sync_connect_desc':
+          'Wähle ein im WLAN erkanntes Gerät, scanne den QR-Code oder gib die IP ein. Danach wird der 6-stellige Code abgefragt.',
+      'sync_found_wifi_upper': 'IN DEINEM WLAN GEFUNDEN',
+      'sync_searching_wifi':
+          'Suche nach Geräten mit geöffnetem Mi Música in diesem WLAN...',
+      'sync_scan_qr': 'QR-Code scannen',
+      'sync_enter_ip_manually': 'IP-Adresse manuell eingeben',
+      'sync_enter_ip_short': 'IP manuell eingeben',
+      'sync_other_device_addr': 'Adresse des anderen Geräts',
+      'sync_ip_address': 'IP-Adresse',
+      'sync_ip_hint': 'z. B. 192.168.1.42',
+      'sync_port': 'Port',
+      'sync_invalid_ip_port': 'Gib eine gültige IP-Adresse und einen Port ein.',
+      'sync_pin_dialog_title': '6-stelliger Code',
+      'sync_save_nickname_label': 'Spitzname zum Speichern dieses Geräts',
+      'sync_default_direction': 'Standardrichtung',
+      'sync_dir_bidirectional': 'Bidirektional (↔)',
+      'sync_dir_receive': 'Nur empfangen (←)',
+      'sync_dir_send': 'Nur senden (→)',
+      'sync_audio_files': 'Audiodateien',
+      'sync_audio_wifi_full_long': 'Lokale Dateien einschließen (WLAN direkt)',
+      'sync_audio_wifi_full_short': 'Lokal (WLAN)',
+      'sync_audio_cloud_long': 'Nur Verweise (CLOUD_ONLY)',
+      'sync_audio_cloud_short': 'Nur CLOUD_ONLY',
+      'sync_auto_sync': 'Automatische Synchronisierung',
+      'sync_auto_sync_sub':
+          'Synchronisiert automatisch, sobald beide Geräte im selben WLAN sind',
+      'sync_now_after_pair': 'Nach dem Koppeln sofort synchronisieren',
+      'sync_enter_6_digits_error':
+          'Gib die 6 Ziffern ein, die auf dem anderen Gerät angezeigt werden.',
+      'sync_connect_and_pair': 'Verbinden & koppeln',
+      'sync_online': 'Online',
+      'sync_offline': 'Offline',
+      'sync_last_sync_prefix': 'Letzte Sync',
+      'sync_direction': 'Richtung',
+      'sync_now': 'Jetzt synchronisieren',
+      'sync_local_ip_prefix': 'Lokale IP',
+      'sync_no_local_wifi': 'Keine lokale WLAN-Verbindung',
+      'sync_listening': 'Empfangsbereit',
+      'sync_inactive': 'Inaktiv',
+      'sync_refresh_ip': 'IP aktualisieren',
+      'sync_edit_name': 'Namen bearbeiten',
+      'sync_pair_new_upper': 'NEUES GERÄT KOPPELN',
+      'sync_show_code_qr': 'Code / QR anzeigen',
+      'sync_no_devices_title': 'Noch keine gekoppelten Geräte',
+      'sync_no_devices_desc':
+          'Tippe auf einem Gerät auf „Code / QR anzeigen“ und auf dem anderen auf „Gerät verbinden“, um den 6-stelligen Code einzugeben.',
+      'sync_local_net_settings_upper': 'ALLGEMEINE LOKALE NETZWERKEINSTELLUNGEN',
+      'sync_detect_on_open': 'Geräte beim Öffnen der App erkennen',
+      'sync_detect_on_open_sub':
+          'Aktiviert die automatische WLAN-Erkennung für Online-Geräte',
+      'sync_notify_auto': 'Nach Auto-Synchronisierung benachrichtigen',
+      'sync_notify_auto_sub':
+          'Zeigt eine kurze Zusammenfassung empfangener oder gesendeter Änderungen',
+      'sync_point_qr_hint': 'Richte die Kamera auf den QR-Code des anderen Geräts',
     },
   };
 }

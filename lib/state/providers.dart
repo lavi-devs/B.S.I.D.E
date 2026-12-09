@@ -10,6 +10,7 @@ import '../services/metadata_service.dart';
 import '../services/online_search_service.dart';
 import '../services/playlist_importer_service.dart';
 import '../services/sleep_timer_service.dart';
+import '../services/sync_service.dart';
 
 final appSettingsProvider = Provider<AppSettingsService>((ref) {
   final service = AppSettingsService();
@@ -102,5 +103,12 @@ final sleepTimerProvider = Provider<SleepTimerService>((ref) {
 
 final playerStateStreamProvider = StreamProvider<PlayerState>((ref) {
   final service = ref.watch(audioPlayerProvider);
-  return service.player.playerStateStream;
+  return service.playerStateStream;
+});
+final syncServiceProvider = Provider<SyncService>((ref) {
+  final db = ref.watch(databaseProvider);
+  final settings = ref.watch(appSettingsProvider);
+  final service = SyncService(db, settings);
+  ref.onDispose(() => service.dispose());
+  return service;
 });

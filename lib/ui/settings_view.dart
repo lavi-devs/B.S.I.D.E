@@ -10,6 +10,7 @@ import '../data/database.dart';
 import '../services/app_localizations.dart';
 import '../services/app_settings_service.dart';
 import '../state/providers.dart';
+import 'sync_section_view.dart';
 
 enum SettingsSection {
   playback,
@@ -790,7 +791,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         icon: Icons.sync_rounded,
         title: AppStrings.t(lang, 'sec_sync'),
         subtitle: AppStrings.t(lang, 'sec_sync_sub'),
-        badge: AppStrings.t(lang, 'coming_soon'),
         accent: accent,
         onTap: () => _openSection(SettingsSection.sync),
       ),
@@ -1095,27 +1095,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
       case SettingsSection.sync:
         return [
-          _buildOptionGroup([
-            ListTile(
-              contentPadding: const EdgeInsets.all(18),
-              leading: Icon(Icons.devices_other, color: accent, size: 32),
-              title: Text(
-                AppStrings.t(lang, 'coming_soon'),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  AppStrings.t(lang, 'sync_desc'),
-                  style: const TextStyle(color: Colors.grey, fontSize: 13),
-                ),
-              ),
-            ),
-          ]),
+          const SyncSectionView(),
         ];
 
       case SettingsSection.library:

@@ -232,7 +232,7 @@ class PlayerBar extends ConsumerWidget {
                     ),
                   ),
 
-                  // Letra + Cola + Volumen
+                  // 3. Botón de Letra + Botón de Cola + Control de volumen
                   Expanded(
                     flex: 3,
                     child: Row(

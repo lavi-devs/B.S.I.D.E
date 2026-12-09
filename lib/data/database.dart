@@ -589,6 +589,33 @@ class AppDatabase extends _$AppDatabase {
       ),
     );
   }
+  Future<List<Song>> getAllSongsOnce() => select(songs).get();
+  Future<List<Playlist>> getAllPlaylistsOnce() => select(playlists).get();
+  Future<List<PlaylistFolder>> getAllFoldersOnce() => select(playlistFolders).get();
+  Future<List<PlaylistSong>> getAllPlaylistSongsOnce() => select(playlistSongs).get();
+  Future<List<SongLyric>> getAllLyricsOnce() => select(songLyrics).get();
+
+  Future<Playlist?> getPlaylistById(String id) async {
+    final rows = await (select(playlists)
+          ..where((t) => t.id.equals(id))
+          ..limit(1))
+        .get();
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<void> upsertPlaylistSongPosition({
+    required String playlistId,
+    required String songId,
+    required int position,
+  }) {
+    return into(playlistSongs).insertOnConflictUpdate(
+      PlaylistSongsCompanion.insert(
+        playlistId: playlistId,
+        songId: songId,
+        position: position,
+      ),
+    );
+  }
 }
 
 LazyDatabase _openConnection() {
