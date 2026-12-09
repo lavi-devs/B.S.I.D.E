@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -14,6 +15,8 @@ import 'lyrics_service.dart';
 enum PlaybackContextType { library, playlist, album, artist, search, recents, onlineDetail }
 
 class AudioPlayerService extends ChangeNotifier {
+  static const MethodChannel _lyricsNotifChannel =
+      MethodChannel('mi_musica/lyrics_notification');
   static Future<_MusicAudioHandler>? _androidHandlerFuture;
 
   final AudioPlayer _player = AudioPlayer();
@@ -44,12 +47,13 @@ class AudioPlayerService extends ChangeNotifier {
   int _loadToken = 0;
   ProcessingState _lastProcessingState = ProcessingState.idle;
 
-  // Estado de letras en la notificación de Android
+  // Estado de la notificación personalizada de letras en Android
   bool _showNotificationLyrics = false;
   bool _isLoadingNotificationLyrics = false;
   LyricsData? _notificationLyrics;
   String? _notificationLyricsSongId;
   int _lastNotificationLyricIndex = -2;
+  bool? _lastNotificationIsPlaying;
   int _lyricsLoadToken = 0;
 
   File? _stateFile;
@@ -103,6 +107,10 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   AudioPlayerService([this._db, this._settings, this._lyricsService]) {
+    if (Platform.isAndroid) {
+      _lyricsNotifChannel.setMethodCallHandler(_handleNativeLyricsAction);
+    }
+
     _playerStateSub = _player.playerStateStream.listen((state) {
       final justCompleted = state.processingState == ProcessingState.completed &&
           _lastProcessingState != ProcessingState.completed;
@@ -112,6 +120,13 @@ class AudioPlayerService extends ChangeNotifier {
         _handleTrackCompleted();
       }
       _syncNotificationState();
+
+      if (Platform.isAndroid &&
+          _showNotificationLyrics &&
+          _lastNotificationIsPlaying != state.playing) {
+        _updateNotificationLyricForPosition(currentPosition, force: true);
+      }
+
       notifyListeners();
     });
 
@@ -122,7 +137,7 @@ class AudioPlayerService extends ChangeNotifier {
     _durationSub = _player.durationStream.listen((duration) {
       if (duration != null && duration > Duration.zero && _currentSong != null) {
         _restoredDuration = duration;
-        _refreshAndroidMediaItem(durationOverride: duration);
+        _androidHandler?.updateSong(_currentSong!, durationOverride: duration);
         notifyListeners();
       }
     });
@@ -149,12 +164,67 @@ class AudioPlayerService extends ChangeNotifier {
     unawaited(_restoreState());
   }
 
+  Future<dynamic> _handleNativeLyricsAction(MethodCall call) async {
+    if (call.method != 'onAction') return null;
+    final action = call.arguments?.toString();
+    switch (action) {
+      case 'prev':
+        await skipToPrevious();
+        break;
+      case 'play_pause':
+        await togglePlayPause();
+        break;
+      case 'next':
+        await skipToNext();
+        break;
+      case 'close':
+        _showNotificationLyrics = false;
+        _lastNotificationLyricIndex = -2;
+        _lastNotificationIsPlaying = null;
+        _syncNotificationState();
+        notifyListeners();
+        break;
+    }
+    return null;
+  }
+
+  Future<void> _showNativeLyricsNotification({
+    required String songHeader,
+    required String prevLine,
+    required String currentLine,
+    required String nextLine,
+  }) async {
+    if (!Platform.isAndroid) return;
+    _lastNotificationIsPlaying = _player.playing;
+    try {
+      await _lyricsNotifChannel.invokeMethod('showOrUpdate', {
+        'songHeader': songHeader,
+        'prevLine': prevLine,
+        'currentLine': currentLine,
+        'nextLine': nextLine,
+        'isPlaying': _player.playing,
+      });
+    } catch (e) {
+      debugPrint('Error mostrando notificación de letra: $e');
+    }
+  }
+
+  Future<void> _hideNativeLyricsNotification() async {
+    if (!Platform.isAndroid) return;
+    _lastNotificationIsPlaying = null;
+    try {
+      await _lyricsNotifChannel.invokeMethod('hide');
+    } catch (e) {
+      debugPrint('Error ocultando notificación de letra: $e');
+    }
+  }
+
   Future<void> toggleNotificationLyrics() async {
     _showNotificationLyrics = !_showNotificationLyrics;
     _lastNotificationLyricIndex = -2;
 
     if (!_showNotificationLyrics) {
-      _refreshAndroidMediaItem();
+      await _hideNativeLyricsNotification();
       _syncNotificationState();
       notifyListeners();
       return;
@@ -162,6 +232,8 @@ class AudioPlayerService extends ChangeNotifier {
 
     final song = _currentSong;
     if (song == null) {
+      _showNotificationLyrics = false;
+      await _hideNativeLyricsNotification();
       _syncNotificationState();
       notifyListeners();
       return;
@@ -188,11 +260,13 @@ class AudioPlayerService extends ChangeNotifier {
     _lastNotificationLyricIndex = -2;
 
     if (_showNotificationLyrics && Platform.isAndroid) {
-      _androidHandler?.updateSong(
-        song,
-        durationOverride: currentDuration,
-        titleOverride: 'Buscando letra...',
-        artistOverride: '${song.title} • ${song.artist}',
+      unawaited(
+        _showNativeLyricsNotification(
+          songHeader: '${song.title} • ${song.artist}',
+          prevLine: '',
+          currentLine: 'Buscando letra...',
+          nextLine: '',
+        ),
       );
     }
 
@@ -237,16 +311,18 @@ class AudioPlayerService extends ChangeNotifier {
     if (_isLoadingNotificationLyrics) return;
 
     final data = _notificationLyrics;
-    final subLine = '${song.title} • ${song.artist}';
+    final header = '${song.title} • ${song.artist}';
 
     if (data == null || data.isEmpty) {
       if (force || _lastNotificationLyricIndex != -3) {
         _lastNotificationLyricIndex = -3;
-        _androidHandler?.updateSong(
-          song,
-          durationOverride: currentDuration,
-          titleOverride: 'Sin letra disponible',
-          artistOverride: subLine,
+        unawaited(
+          _showNativeLyricsNotification(
+            songHeader: header,
+            prevLine: '',
+            currentLine: 'Sin letra disponible',
+            nextLine: '',
+          ),
         );
       }
       return;
@@ -255,11 +331,13 @@ class AudioPlayerService extends ChangeNotifier {
     if (data.isInstrumental && !data.hasSynced && !data.hasPlain) {
       if (force || _lastNotificationLyricIndex != -4) {
         _lastNotificationLyricIndex = -4;
-        _androidHandler?.updateSong(
-          song,
-          durationOverride: currentDuration,
-          titleOverride: '♪ Instrumental ♪',
-          artistOverride: subLine,
+        unawaited(
+          _showNativeLyricsNotification(
+            songHeader: header,
+            prevLine: '',
+            currentLine: '♪ Instrumental ♪',
+            nextLine: '',
+          ),
         );
       }
       return;
@@ -268,45 +346,57 @@ class AudioPlayerService extends ChangeNotifier {
     if (!data.hasSynced) {
       if (force || _lastNotificationLyricIndex != -5) {
         _lastNotificationLyricIndex = -5;
-        final firstLine = (data.plainLyrics ?? '')
+        final nonEmptyLines = (data.plainLyrics ?? '')
             .split('\n')
             .map((l) => l.trim())
-            .firstWhere((l) => l.isNotEmpty, orElse: () => 'Letra sin sincronizar');
-        _androidHandler?.updateSong(
-          song,
-          durationOverride: currentDuration,
-          titleOverride: firstLine,
-          artistOverride: subLine,
+            .where((l) => l.isNotEmpty)
+            .toList();
+        unawaited(
+          _showNativeLyricsNotification(
+            songHeader: header,
+            prevLine: '',
+            currentLine:
+                nonEmptyLines.isNotEmpty ? nonEmptyLines[0] : 'Letra sin sincronizar',
+            nextLine: nonEmptyLines.length > 1 ? nonEmptyLines[1] : '',
+          ),
         );
       }
       return;
     }
 
+    final lines = data.syncedLines;
     final effectivePos = position + Duration(milliseconds: data.offsetMs);
-    final activeIndex = _findActiveLyricIndex(data.syncedLines, effectivePos);
-    if (!force && activeIndex == _lastNotificationLyricIndex) return;
+    final activeIndex = _findActiveLyricIndex(lines, effectivePos);
+
+    if (!force &&
+        activeIndex == _lastNotificationLyricIndex &&
+        _lastNotificationIsPlaying == _player.playing) {
+      return;
+    }
     _lastNotificationLyricIndex = activeIndex;
 
-    final String lineText = activeIndex >= 0
-        ? data.syncedLines[activeIndex].text
-        : '♪ ${song.title}';
+    final String prevLine;
+    final String currentLine;
+    final String nextLine;
 
-    _androidHandler?.updateSong(
-      song,
-      durationOverride: currentDuration,
-      titleOverride: lineText,
-      artistOverride: subLine,
-    );
-  }
-
-  void _refreshAndroidMediaItem({Duration? durationOverride}) {
-    final song = _currentSong;
-    if (!Platform.isAndroid || song == null) return;
-    if (_showNotificationLyrics) {
-      _updateNotificationLyricForPosition(currentPosition, force: true);
+    if (activeIndex < 0) {
+      prevLine = '';
+      currentLine = '♪ ${song.title}';
+      nextLine = lines.isNotEmpty ? lines[0].text : '';
     } else {
-      _androidHandler?.updateSong(song, durationOverride: durationOverride ?? currentDuration);
+      prevLine = activeIndex > 0 ? lines[activeIndex - 1].text : '';
+      currentLine = lines[activeIndex].text;
+      nextLine = (activeIndex + 1 < lines.length) ? lines[activeIndex + 1].text : '';
     }
+
+    unawaited(
+      _showNativeLyricsNotification(
+        songHeader: header,
+        prevLine: prevLine,
+        currentLine: currentLine,
+        nextLine: nextLine,
+      ),
+    );
   }
 
   Future<File> _getStateFile() async {
@@ -610,9 +700,11 @@ class AudioPlayerService extends ChangeNotifier {
     _currentTrackFailed = false;
     _lastKnownPositionMs = 0;
     _restoredDuration = Duration.zero;
+    _showNotificationLyrics = false;
     _notificationLyrics = null;
     _notificationLyricsSongId = null;
     _lastNotificationLyricIndex = -2;
+    await _hideNativeLyricsNotification();
     try {
       await _player.stop();
     } catch (_) {}
@@ -628,6 +720,8 @@ class AudioPlayerService extends ChangeNotifier {
     await saveStateNow();
     _loadToken++;
     _isLoadingTrack = false;
+    _showNotificationLyrics = false;
+    await _hideNativeLyricsNotification();
     try {
       await _player.pause();
       await _player.stop();
@@ -774,7 +868,7 @@ class AudioPlayerService extends ChangeNotifier {
       }
 
       if (Platform.isAndroid && loadedDuration != null) {
-        _refreshAndroidMediaItem(durationOverride: loadedDuration);
+        _androidHandler?.updateSong(song, durationOverride: loadedDuration);
       }
 
       _lastProcessingState = _player.processingState;
@@ -890,8 +984,8 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
     if (Platform.isAndroid && _currentSong != null) {
-      await _ensureAndroidMediaHandler();
-      _refreshAndroidMediaItem(durationOverride: currentDuration);
+      final handler = await _ensureAndroidMediaHandler();
+      handler?.updateSong(_currentSong!, durationOverride: currentDuration);
     }
     unawaited(
       _player.play().catchError((Object e) {
@@ -1037,6 +1131,10 @@ class AudioPlayerService extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (Platform.isAndroid) {
+      _lyricsNotifChannel.setMethodCallHandler(null);
+      unawaited(_hideNativeLyricsNotification());
+    }
     _saveDebounceTimer?.cancel();
     _saveStateAtomicSync();
     _playerStateSub.cancel();
@@ -1059,20 +1157,15 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
     _service = service;
   }
 
-  void updateSong(
-    Song song, {
-    Duration? durationOverride,
-    String? titleOverride,
-    String? artistOverride,
-  }) {
+  void updateSong(Song song, {Duration? durationOverride}) {
     final duration = durationOverride ??
         (song.durationSeconds > 0 ? Duration(seconds: song.durationSeconds) : null);
 
     mediaItem.add(
       MediaItem(
         id: song.id,
-        title: titleOverride ?? song.title,
-        artist: artistOverride ?? song.artist,
+        title: song.title,
+        artist: song.artist,
         album: song.album,
         duration: duration,
         artUri: (song.coverUrl != null && song.coverUrl!.isNotEmpty)
