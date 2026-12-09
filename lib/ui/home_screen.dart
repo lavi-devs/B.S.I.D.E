@@ -35,6 +35,7 @@ enum PlaylistSidebarViewMode { list, grid }
 class _NavEntry {
   final SelectedView view;
   final HomeSectionType? expandedHomeSection;
+  final SettingsSection? settingsSection;
   final String? playlistId;
   final String? albumName;
   final String? artistName;
@@ -44,6 +45,7 @@ class _NavEntry {
   const _NavEntry({
     required this.view,
     this.expandedHomeSection,
+    this.settingsSection,
     this.playlistId,
     this.albumName,
     this.artistName,
@@ -54,6 +56,7 @@ class _NavEntry {
   bool isSameDestination(_NavEntry other) {
     return view == other.view &&
         expandedHomeSection == other.expandedHomeSection &&
+        settingsSection == other.settingsSection &&
         playlistId == other.playlistId &&
         albumName == other.albumName &&
         artistName == other.artistName &&
@@ -122,6 +125,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   SelectedView _currentView = SelectedView.home;
   StatusFilter _statusFilter = StatusFilter.all;
   HomeSectionType? _expandedHomeSection;
+  SettingsSection? _activeSettingsSection;
   String? _selectedPlaylistId;
   String? _selectedAlbumName;
   String? _selectedArtistName;
@@ -236,6 +240,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     return _NavEntry(
       view: _currentView,
       expandedHomeSection: _expandedHomeSection,
+      settingsSection: _currentView == SelectedView.settings ? _activeSettingsSection : null,
       playlistId: _selectedPlaylistId,
       albumName: _selectedAlbumName,
       artistName: _selectedArtistName,
@@ -248,6 +253,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     setState(() {
       _currentView = entry.view;
       _expandedHomeSection = entry.expandedHomeSection;
+      _activeSettingsSection = entry.settingsSection;
       _selectedPlaylistId = entry.playlistId;
       _selectedAlbumName = entry.albumName;
       _selectedArtistName = entry.artistName;
@@ -302,9 +308,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
   }
 
+  void _openSettingsSection(SettingsSection? section) {
+    _navigateTo(
+      _NavEntry(
+        view: SelectedView.settings,
+        settingsSection: section,
+      ),
+    );
+  }
+
   void _toggleSettingsView() {
     if (_currentView == SelectedView.settings) {
-      if (_backStack.isNotEmpty) {
+      if (_activeSettingsSection != null) {
+        _openSettingsSection(null);
+      } else if (_backStack.isNotEmpty) {
         _goBack();
       } else {
         _navigateTo(const _NavEntry(view: SelectedView.home));
@@ -315,6 +332,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   void _closeSettingsView() {
+    if (_activeSettingsSection != null) {
+      if (_backStack.isNotEmpty &&
+          _backStack.last.view == SelectedView.settings &&
+          _backStack.last.settingsSection == null) {
+        _goBack();
+      } else {
+        _navigateTo(const _NavEntry(view: SelectedView.settings));
+      }
+      return;
+    }
+
     if (_backStack.isNotEmpty) {
       _goBack();
     } else {
@@ -506,11 +534,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Future<void> _downloadOnlineTrack(OnlineTrack track) async {
     final song = await _ensureOnlineTrackInDb(track);
+    final lang = ref.read(appSettingsProvider).language;
     if (_isSongLocal(song)) {
       await ref.read(audioPlayerProvider).playSong(
             song,
             currentQueue: [song],
-            contextName: 'Búsqueda',
+            contextName: AppStrings.t(lang, 'search'),
             contextType: PlaybackContextType.search,
           );
       return;
@@ -553,7 +582,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
 
     _showTimedSnackBar(
-      'Playlist "${target.title}" guardada (${tracks.length} canciones)',
+      'Playlist "${target.title}" guardada (${tracks.length})',
       duration: const Duration(seconds: 3),
       action: SnackBarAction(
         label: 'Abrir',
@@ -649,10 +678,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (Platform.isAndroid) {
         HapticFeedback.lightImpact();
       }
+      final lang = ref.read(appSettingsProvider).language;
       _showTimedSnackBar(
-        'Añadida a la cola: ${song.title}',
+        '${AppStrings.t(lang, 'add_to_queue')}: ${song.title}',
         action: SnackBarAction(
-          label: 'Ver cola',
+          label: AppStrings.t(lang, 'open_queue'),
           textColor: _accent,
           onPressed: () => showQueueView(context),
         ),
@@ -677,11 +707,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (Platform.isAndroid) {
       HapticFeedback.lightImpact();
     }
+    final lang = ref.read(appSettingsProvider).language;
     _showTimedSnackBar(
-      'Añadidas $addedCount ${addedCount == 1 ? 'canción' : 'canciones'} de "${playlist.name}" a la cola',
+      '+$addedCount ("${playlist.name}")',
       duration: const Duration(seconds: 3),
       action: SnackBarAction(
-        label: 'Ver cola',
+        label: AppStrings.t(lang, 'open_queue'),
         textColor: _accent,
         onPressed: () => showQueueView(context),
       ),
@@ -1062,6 +1093,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }) async {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final accent = _accent;
+    final lang = ref.read(appSettingsProvider).language;
 
     final action = await showMenu<String>(
       context: context,
@@ -1077,7 +1109,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             children: [
               Icon(Icons.add_to_queue, size: 18, color: accent),
               const SizedBox(width: 10),
-              const Text('Añadir a la cola'),
+              Text(AppStrings.t(lang, 'add_to_queue')),
             ],
           ),
         ),
@@ -1463,6 +1495,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final audioService = ref.read(audioPlayerProvider);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final accent = _accent;
+    final lang = ref.read(appSettingsProvider).language;
 
     final action = await showMenu<String>(
       context: context,
@@ -1483,19 +1516,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ),
               const SizedBox(width: 10),
               Text(
-                'Añadir a la cola',
+                AppStrings.t(lang, 'add_to_queue'),
                 style: TextStyle(color: isLocal ? Colors.white : Colors.grey),
               ),
             ],
           ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'go_to_queue',
           child: Row(
             children: [
-              Icon(Icons.queue_music, size: 18, color: Colors.white),
-              SizedBox(width: 10),
-              Text('Ir a la cola'),
+              const Icon(Icons.queue_music, size: 18, color: Colors.white),
+              const SizedBox(width: 10),
+              Text(AppStrings.t(lang, 'open_queue')),
             ],
           ),
         ),
@@ -1517,7 +1550,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               children: [
                 Icon(Icons.download, size: 18, color: accent),
                 const SizedBox(width: 10),
-                const Text('Descargar ahora'),
+                Text(AppStrings.t(lang, 'download')),
               ],
             ),
           ),
@@ -1533,13 +1566,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
           ),
         if (isDownloading)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'cancel_download',
             child: Row(
               children: [
-                Icon(Icons.cancel_outlined, size: 18, color: Colors.redAccent),
-                SizedBox(width: 10),
-                Text('Cancelar descarga', style: TextStyle(color: Colors.redAccent)),
+                const Icon(Icons.cancel_outlined, size: 18, color: Colors.redAccent),
+                const SizedBox(width: 10),
+                Text(
+                  AppStrings.t(lang, 'cancel_download'),
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
               ],
             ),
           ),
@@ -1731,7 +1767,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     return workingList;
   }
 
-  Widget _buildStatusFilterBar(List<Song> currentSongs) {
+  Widget _buildStatusFilterBar(List<Song> currentSongs, AppLanguage lang) {
     final localCount = currentSongs.where(_isSongLocal).length;
     final pendingCount = currentSongs.length - localCount;
     final accent = _accent;
@@ -1796,13 +1832,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           children: [
             buildChip(
               filter: StatusFilter.all,
-              label: 'Todas',
+              label: AppStrings.t(lang, 'filter_all'),
               count: currentSongs.length,
             ),
             const SizedBox(width: 8),
             buildChip(
               filter: StatusFilter.local,
-              label: 'En dispositivo',
+              label: AppStrings.t(lang, 'filter_on_device'),
               count: localCount,
               icon: Icons.check_circle,
               activeIconColor: accent,
@@ -1810,7 +1846,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             const SizedBox(width: 8),
             buildChip(
               filter: StatusFilter.pending,
-              label: 'Por descargar',
+              label: AppStrings.t(lang, 'filter_pending'),
               count: pendingCount,
               icon: Icons.cloud_download_outlined,
               activeIconColor: Colors.amber,
@@ -1826,10 +1862,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required List<Song> playlistSongs,
     required bool isMobile,
     required DownloaderService downloader,
+    required AppLanguage lang,
   }) {
     final coverSize = isMobile ? 96.0 : 142.0;
-    final countLabel =
-        '${playlistSongs.length} ${playlistSongs.length == 1 ? 'canción' : 'canciones'}';
+    final countLabel = AppStrings.songCount(lang, playlistSongs.length);
     final durationLabel = _formatTotalDuration(playlistSongs);
 
     return Container(
@@ -1851,6 +1887,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             customCoverPath: playlist.customCoverPath,
             songs: playlistSongs,
             isMobile: isMobile,
+            editPhotoLabel: AppStrings.t(lang, 'edit_photo'),
             onEdit: () => _editPlaylistCover(playlist),
           ),
           SizedBox(width: isMobile ? 14 : 20),
@@ -1859,9 +1896,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                const Text(
-                  'PLAYLIST',
-                  style: TextStyle(
+                Text(
+                  AppStrings.t(lang, 'playlist').toUpperCase(),
+                  style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
@@ -1884,7 +1921,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       '$countLabel • $durationLabel',
                       style: const TextStyle(color: Colors.grey, fontSize: 13),
                     ),
-                    if (!isMobile) _buildBatchDownloadButton(downloader, playlistSongs),
+                    if (!isMobile) _buildBatchDownloadButton(downloader, playlistSongs, lang),
                   ],
                 ),
               ],
@@ -1900,9 +1937,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required String title,
     required List<Song> songs,
     required bool isMobile,
+    required AppLanguage lang,
   }) {
     final coverSize = isMobile ? 84.0 : 116.0;
-    final countLabel = '${songs.length} ${songs.length == 1 ? 'canción' : 'canciones'}';
+    final countLabel = AppStrings.songCount(lang, songs.length);
     final durationLabel = _formatTotalDuration(songs);
 
     Song? repSong;
@@ -1930,7 +1968,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           IconButton(
-            tooltip: 'Volver',
+            tooltip: AppStrings.t(lang, 'back'),
             icon: const Icon(Icons.arrow_back, color: Colors.white),
             onPressed: () {
               if (_backStack.isNotEmpty) {
@@ -1960,7 +1998,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isAlbum ? 'ÁLBUM' : 'ARTISTA',
+                  isAlbum
+                      ? AppStrings.t(lang, 'col_album')
+                      : AppStrings.t(lang, 'artist_upper'),
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11,
@@ -1998,30 +2038,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       case SelectedView.home:
         switch (_expandedHomeSection) {
           case HomeSectionType.playlists:
-            return 'Tus playlists';
+            return AppStrings.t(lang, 'your_playlists');
           case HomeSectionType.albums:
-            return 'Tus álbumes';
+            return AppStrings.t(lang, 'your_albums');
           case HomeSectionType.artists:
-            return 'Tus artistas';
+            return AppStrings.t(lang, 'your_artists');
           case HomeSectionType.recents:
-            return 'Recientes';
+            return AppStrings.t(lang, 'recents');
           case null:
             return AppStrings.t(lang, 'home');
         }
       case SelectedView.search:
         return AppStrings.t(lang, 'search');
       case SelectedView.onlineDetail:
-        return _onlineTarget?.title ?? 'Explorar';
+        return _onlineTarget?.title ?? AppStrings.t(lang, 'explore');
       case SelectedView.lyrics:
         return AppStrings.t(lang, 'lyrics');
       case SelectedView.settings:
         return AppStrings.t(lang, 'settings');
       case SelectedView.playlist:
-        return activePlaylist?.name ?? 'Playlist';
+        return activePlaylist?.name ?? AppStrings.t(lang, 'playlist');
       case SelectedView.album:
-        return _selectedAlbumName ?? 'Álbum';
+        return _selectedAlbumName ?? AppStrings.t(lang, 'album');
       case SelectedView.artist:
-        return _selectedArtistName ?? 'Artista';
+        return _selectedArtistName ?? AppStrings.t(lang, 'artist');
       case SelectedView.library:
         return AppStrings.t(lang, 'local_library');
     }
@@ -2033,6 +2073,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required List<Playlist> allPlaylists,
     required List<PlaylistFolder> allFolders,
     required bool isDrawer,
+    required AppLanguage lang,
     bool indented = false,
   }) {
     final isSelected =
@@ -2099,7 +2140,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '${plSongs.length} ${plSongs.length == 1 ? 'canción' : 'canciones'}',
+                          AppStrings.songCount(lang, plSongs.length),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.grey, fontSize: 12),
@@ -2120,6 +2161,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required PlaylistFolder folder,
     required List<Playlist> folderPlaylists,
     required bool isExpanded,
+    required AppLanguage lang,
   }) {
     final accent = _accent;
 
@@ -2190,7 +2232,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '${folderPlaylists.length} ${folderPlaylists.length == 1 ? 'playlist' : 'playlists'}',
+                          AppStrings.playlistCount(lang, folderPlaylists.length),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.grey, fontSize: 12),
@@ -2413,13 +2455,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required List<PlaylistFolder> folders,
     required PlaylistSongsMap playlistSongsMap,
     required bool isDrawer,
+    required AppLanguage lang,
   }) {
     final accent = _accent;
 
     if (playlists.isEmpty && folders.isEmpty) {
-      return const Text(
-        'Sin playlists aún.\nPulsa Crear o Importar.',
-        style: TextStyle(color: Colors.grey, fontSize: 12),
+      return Text(
+        AppStrings.t(lang, 'no_playlists_yet'),
+        style: const TextStyle(color: Colors.grey, fontSize: 12),
       );
     }
 
@@ -2481,11 +2524,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             const SizedBox(height: 6),
             Expanded(
               child: insidePlaylists.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: Text(
-                        'Carpeta vacía.\nUsa clic derecho en una playlist para moverla aquí.',
+                        AppStrings.t(lang, 'empty_folder_hint'),
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey, fontSize: 12),
+                        style: const TextStyle(color: Colors.grey, fontSize: 12),
                       ),
                     )
                   : GridView.builder(
@@ -2557,17 +2600,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           folder: folder,
           folderPlaylists: folderPlaylists,
           isExpanded: isExpanded,
+          lang: lang,
         ),
       );
 
       if (isExpanded) {
         if (folderPlaylists.isEmpty) {
           listChildren.add(
-            const Padding(
-              padding: EdgeInsets.only(left: 24, bottom: 8, top: 2),
+            Padding(
+              padding: const EdgeInsets.only(left: 24, bottom: 8, top: 2),
               child: Text(
-                'Carpeta vacía',
-                style: TextStyle(color: Colors.grey, fontSize: 12, fontStyle: FontStyle.italic),
+                AppStrings.t(lang, 'empty_folder'),
+                style: const TextStyle(
+                  color: Colors.grey,
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           );
@@ -2580,6 +2628,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 allPlaylists: playlists,
                 allFolders: folders,
                 isDrawer: isDrawer,
+                lang: lang,
                 indented: true,
               ),
             );
@@ -2596,6 +2645,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           allPlaylists: playlists,
           allFolders: folders,
           isDrawer: isDrawer,
+          lang: lang,
         ),
       );
     }
@@ -2720,6 +2770,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             SizedBox(
               width: double.infinity,
               child: PopupMenuButton<String>(
+                tooltip: AppStrings.t(lang, 'create'),
                 color: const Color(0xFF282828),
                 offset: const Offset(0, 46),
                 onSelected: (value) {
@@ -2736,7 +2787,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       children: [
                         Icon(Icons.playlist_add, size: 18, color: accent),
                         const SizedBox(width: 10),
-                        const Text('Crear playlist'),
+                        Text(AppStrings.t(lang, 'create_playlist')),
                       ],
                     ),
                   ),
@@ -2746,7 +2797,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       children: [
                         Icon(Icons.create_new_folder_outlined, size: 18, color: accent),
                         const SizedBox(width: 10),
-                        const Text('Crear carpeta'),
+                        Text(AppStrings.t(lang, 'create_folder')),
                       ],
                     ),
                   ),
@@ -2759,21 +2810,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
                     ),
                     onPressed: () {},
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.add, size: 18, color: Colors.black),
-                        SizedBox(width: 6),
+                        const Icon(Icons.add, size: 18, color: Colors.black),
+                        const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            'Crear',
+                            AppStrings.t(lang, 'create'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black,
+                            ),
                           ),
                         ),
-                        SizedBox(width: 4),
-                        Icon(Icons.arrow_drop_down, size: 20, color: Colors.black),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_drop_down, size: 20, color: Colors.black),
                       ],
                     ),
                   ),
@@ -2786,6 +2840,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             SizedBox(
               width: double.infinity,
               child: PopupMenuButton<String>(
+                tooltip: AppStrings.t(lang, 'import'),
                 enabled: !isImportBusy,
                 color: const Color(0xFF282828),
                 offset: const Offset(0, 46),
@@ -2803,7 +2858,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       children: [
                         Icon(Icons.create_new_folder, size: 18, color: accent),
                         const SizedBox(width: 10),
-                        const Text('Importar Carpeta Local'),
+                        Text(AppStrings.t(lang, 'import_local_folder')),
                       ],
                     ),
                   ),
@@ -2813,7 +2868,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       children: [
                         Icon(Icons.cloud_download, size: 18, color: accent),
                         const SizedBox(width: 10),
-                        const Text('Importar Playlist'),
+                        Text(AppStrings.t(lang, 'import_playlist')),
                       ],
                     ),
                   ),
@@ -2847,8 +2902,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         Flexible(
                           child: Text(
                             _isScanning
-                                ? 'Escaneando...'
-                                : (_isImporting ? 'Importando...' : 'Importar'),
+                                ? AppStrings.t(lang, 'scanning')
+                                : (_isImporting
+                                    ? AppStrings.t(lang, 'importing')
+                                    : AppStrings.t(lang, 'import')),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Colors.white),
@@ -2872,12 +2929,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'TUS PLAYLISTS',
+                      AppStrings.t(lang, 'your_playlists_upper'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         color: Colors.grey,
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
@@ -2885,7 +2942,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ),
                   ),
                   Tooltip(
-                    message: 'Vista en lista',
+                    message: AppStrings.t(lang, 'view_list'),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(6),
                       onTap: () => setState(() {
@@ -2911,7 +2968,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   ),
                   const SizedBox(width: 4),
                   Tooltip(
-                    message: 'Vista en cuadrícula',
+                    message: AppStrings.t(lang, 'view_grid'),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(6),
                       onTap: () => setState(() {
@@ -2948,6 +3005,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   folders: folders,
                   playlistSongsMap: playlistSongsMap,
                   isDrawer: isDrawer,
+                  lang: lang,
                 ),
               ),
             ),
@@ -2957,7 +3015,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
-  Widget _buildBatchDownloadButton(DownloaderService downloader, List<Song> currentSongs) {
+  Widget _buildBatchDownloadButton(
+    DownloaderService downloader,
+    List<Song> currentSongs,
+    AppLanguage lang,
+  ) {
     final accent = _accent;
     return ListenableBuilder(
       listenable: downloader,
@@ -2984,7 +3046,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ),
               ),
               IconButton(
-                tooltip: 'Cancelar todas las descargas',
+                tooltip: AppStrings.t(lang, 'cancel_all_downloads'),
                 icon: const Icon(Icons.cancel, color: Colors.redAccent, size: 20),
                 onPressed: () => downloader.cancelAllDownloads(),
               ),
@@ -3002,7 +3064,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           onPressed: () => downloader.downloadPendingSongs(currentSongs),
           icon: const Icon(Icons.download_for_offline, size: 18),
-          label: Text('Descargar ($pendingCount)'),
+          label: Text('${AppStrings.t(lang, 'download')} ($pendingCount)'),
         );
       },
     );
@@ -3014,6 +3076,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required String title,
     required DownloaderService downloader,
     required List<Song> currentSongs,
+    required AppLanguage lang,
   }) {
     final accent = _accent;
 
@@ -3031,7 +3094,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ),
             ),
             const SizedBox(width: 8),
-            _buildBatchDownloadButton(downloader, currentSongs),
+            _buildBatchDownloadButton(downloader, currentSongs, lang),
             const SizedBox(width: 8),
           ],
           Expanded(
@@ -3044,11 +3107,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   controller: _searchController,
                   onChanged: (val) => setState(() => _searchQuery = val),
                   decoration: InputDecoration(
-                    hintText: 'Filtrar en esta lista...',
+                    hintText: AppStrings.t(lang, 'filter_in_list'),
                     hintStyle: const TextStyle(fontSize: 13, color: Colors.grey),
                     prefixIcon: const Icon(Icons.search, size: 18, color: Colors.grey),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
+                            tooltip: AppStrings.t(lang, 'clear_search'),
                             icon: const Icon(Icons.clear, size: 16),
                             onPressed: () {
                               _searchController.clear();
@@ -3080,12 +3144,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 value: _sortField,
                 dropdownColor: const Color(0xFF282828),
                 style: const TextStyle(color: Colors.white, fontSize: 13),
-                items: const [
-                  DropdownMenuItem(value: SortField.title, child: Text('Ordenar: Nombre')),
-                  DropdownMenuItem(value: SortField.artist, child: Text('Ordenar: Artista')),
-                  DropdownMenuItem(value: SortField.album, child: Text('Ordenar: Álbum')),
-                  DropdownMenuItem(value: SortField.duration, child: Text('Ordenar: Duración')),
-                  DropdownMenuItem(value: SortField.addedDate, child: Text('Ordenar: Fecha')),
+                items: [
+                  DropdownMenuItem(
+                    value: SortField.title,
+                    child: Text(AppStrings.t(lang, 'sort_name')),
+                  ),
+                  DropdownMenuItem(
+                    value: SortField.artist,
+                    child: Text(AppStrings.t(lang, 'sort_artist')),
+                  ),
+                  DropdownMenuItem(
+                    value: SortField.album,
+                    child: Text(AppStrings.t(lang, 'sort_album')),
+                  ),
+                  DropdownMenuItem(
+                    value: SortField.duration,
+                    child: Text(AppStrings.t(lang, 'sort_duration')),
+                  ),
+                  DropdownMenuItem(
+                    value: SortField.addedDate,
+                    child: Text(AppStrings.t(lang, 'sort_date')),
+                  ),
                 ],
                 onChanged: (val) {
                   if (val != null) setState(() => _sortField = val);
@@ -3095,7 +3174,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           const SizedBox(width: 4),
           IconButton(
-            tooltip: _isAscending ? 'Ascendente (A-Z)' : 'Descendente (Z-A)',
+            tooltip: _isAscending
+                ? AppStrings.t(lang, 'sort_asc')
+                : AppStrings.t(lang, 'sort_desc'),
             icon: Icon(
               _isAscending ? Icons.arrow_upward : Icons.arrow_downward,
               size: 20,
@@ -3116,11 +3197,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               controller: _searchController,
               onChanged: (val) => setState(() => _searchQuery = val),
               decoration: InputDecoration(
-                hintText: 'Filtrar canción o artista...',
+                hintText: AppStrings.t(lang, 'filter_song_artist'),
                 hintStyle: const TextStyle(fontSize: 12, color: Colors.grey),
                 prefixIcon: const Icon(Icons.search, size: 18, color: Colors.grey),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
+                        tooltip: AppStrings.t(lang, 'clear_search'),
                         icon: const Icon(Icons.clear, size: 16),
                         onPressed: () {
                           _searchController.clear();
@@ -3151,11 +3233,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               value: _sortField,
               dropdownColor: const Color(0xFF282828),
               style: const TextStyle(color: Colors.white, fontSize: 12),
-              items: const [
-                DropdownMenuItem(value: SortField.title, child: Text('Nombre')),
-                DropdownMenuItem(value: SortField.artist, child: Text('Artista')),
-                DropdownMenuItem(value: SortField.duration, child: Text('Duración')),
-                DropdownMenuItem(value: SortField.addedDate, child: Text('Fecha')),
+              items: [
+                DropdownMenuItem(
+                  value: SortField.title,
+                  child: Text(AppStrings.t(lang, 'sort_name_short')),
+                ),
+                DropdownMenuItem(
+                  value: SortField.artist,
+                  child: Text(AppStrings.t(lang, 'sort_artist_short')),
+                ),
+                DropdownMenuItem(
+                  value: SortField.duration,
+                  child: Text(AppStrings.t(lang, 'sort_duration_short')),
+                ),
+                DropdownMenuItem(
+                  value: SortField.addedDate,
+                  child: Text(AppStrings.t(lang, 'sort_date_short')),
+                ),
               ],
               onChanged: (val) {
                 if (val != null) setState(() => _sortField = val);
@@ -3164,6 +3258,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
         ),
         IconButton(
+          tooltip: _isAscending
+              ? AppStrings.t(lang, 'sort_asc')
+              : AppStrings.t(lang, 'sort_desc'),
           visualDensity: VisualDensity.compact,
           icon: Icon(
             _isAscending ? Icons.arrow_upward : Icons.arrow_downward,
@@ -3211,11 +3308,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   onChanged: _onGlobalSearchChanged,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
-                    hintText: '¿Qué quieres reproducir?',
+                    hintText: AppStrings.t(lang, 'search_hint'),
                     hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
                     prefixIcon: const Icon(Icons.search, size: 20, color: Colors.grey),
                     suffixIcon: value.text.isNotEmpty
                         ? IconButton(
+                            tooltip: AppStrings.t(lang, 'clear_search'),
                             icon: const Icon(Icons.close, size: 18, color: Colors.grey),
                             onPressed: _clearGlobalSearch,
                           )
@@ -3254,7 +3352,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             _currentView != SelectedView.lyrics)
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: _buildBatchDownloadButton(downloader, currentSongs),
+            child: _buildBatchDownloadButton(downloader, currentSongs, lang),
           ),
       ],
     );
@@ -3325,6 +3423,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 _scaffoldKey.currentState?.closeDrawer();
                 return;
               }
+              if (_currentView == SelectedView.settings) {
+                _closeSettingsView();
+                return;
+              }
               if (_backStack.isNotEmpty) {
                 _goBack();
               } else if (!isAtRootHome) {
@@ -3366,7 +3468,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
                 Widget buildCenterContent() {
                   if (_currentView == SelectedView.settings) {
-                    return SettingsView(onClose: _closeSettingsView);
+                    return SettingsView(
+                      activeSection: _activeSettingsSection,
+                      onSectionChanged: _openSettingsSection,
+                      onClose: _closeSettingsView,
+                    );
                   }
 
                   if (_currentView == SelectedView.lyrics) {
@@ -3481,7 +3587,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           audioService.playSong(
                             song,
                             currentQueue: queue,
-                            contextName: 'Recientes',
+                            contextName: AppStrings.t(lang, 'recents'),
                             contextType: PlaybackContextType.recents,
                           );
                         } else {
@@ -3507,13 +3613,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                     color: const Color(0xFF242424),
                                     borderRadius: BorderRadius.circular(22),
                                   ),
-                                  child: const Row(
+                                  child: Row(
                                     children: [
-                                      Icon(Icons.search, color: Colors.grey, size: 20),
-                                      SizedBox(width: 10),
+                                      const Icon(Icons.search, color: Colors.grey, size: 20),
+                                      const SizedBox(width: 10),
                                       Text(
-                                        '¿Qué quieres reproducir?',
-                                        style: TextStyle(color: Colors.grey, fontSize: 14),
+                                        AppStrings.t(lang, 'search_hint'),
+                                        style: const TextStyle(color: Colors.grey, fontSize: 14),
                                       ),
                                     ],
                                   ),
@@ -3548,6 +3654,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             playlistSongs: currentSongs,
                             isMobile: isMobile,
                             downloader: downloader,
+                            lang: lang,
                           )
                         else if (isAlbumView)
                           _buildAlbumOrArtistHeader(
@@ -3555,6 +3662,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             title: _selectedAlbumName!,
                             songs: currentSongs,
                             isMobile: isMobile,
+                            lang: lang,
                           )
                         else if (isArtistView)
                           _buildAlbumOrArtistHeader(
@@ -3562,6 +3670,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             title: _selectedArtistName!,
                             songs: currentSongs,
                             isMobile: isMobile,
+                            lang: lang,
                           ),
 
                         _buildTrackToolbar(
@@ -3570,9 +3679,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           title: headerTitle,
                           downloader: downloader,
                           currentSongs: currentSongs,
+                          lang: lang,
                         ),
 
-                        _buildStatusFilterBar(currentSongs),
+                        _buildStatusFilterBar(currentSongs, lang),
 
                         SizedBox(height: isMobile ? 8 : 12),
 
@@ -3593,31 +3703,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                 child: Text('#', style: TextStyle(color: Colors.grey)),
                               ),
                               const SizedBox(width: 50),
-                              const Expanded(
+                              Expanded(
                                 flex: 4,
                                 child: Text(
-                                  'TÍTULO',
+                                  AppStrings.t(lang, 'col_title'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: Colors.grey, fontSize: 12),
+                                  style: const TextStyle(color: Colors.grey, fontSize: 12),
                                 ),
                               ),
                               if (!isMobile)
-                                const Expanded(
+                                Expanded(
                                   flex: 3,
                                   child: Text(
-                                    'ÁLBUM',
+                                    AppStrings.t(lang, 'col_album'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                                    style: const TextStyle(color: Colors.grey, fontSize: 12),
                                   ),
                                 ),
-                              const SizedBox(
+                              SizedBox(
                                 width: 50,
                                 child: Center(
                                   child: Text(
-                                    'ESTADO',
-                                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                                    AppStrings.t(lang, 'col_status'),
+                                    style: const TextStyle(color: Colors.grey, fontSize: 11),
                                   ),
                                 ),
                               ),
@@ -3639,10 +3749,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             error: (err, _) => Center(child: Text('Error: $err')),
                             data: (allSongs) {
                               if (allSongs.isEmpty) {
-                                return const Center(
+                                return Center(
                                   child: Text(
-                                    'No hay canciones en esta vista aún.',
-                                    style: TextStyle(color: Colors.grey, fontSize: 15),
+                                    AppStrings.t(lang, 'no_songs_in_view'),
+                                    style: const TextStyle(color: Colors.grey, fontSize: 15),
                                   ),
                                 );
                               }
@@ -3650,10 +3760,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                               final displayedSongs = _filterAndSortSongs(allSongs);
 
                               if (displayedSongs.isEmpty) {
-                                return const Center(
+                                return Center(
                                   child: Text(
-                                    'No se encontraron canciones con ese filtro.',
-                                    style: TextStyle(color: Colors.grey, fontSize: 15),
+                                    AppStrings.t(lang, 'no_songs_with_filter'),
+                                    style: const TextStyle(color: Colors.grey, fontSize: 15),
                                   ),
                                 );
                               }
@@ -3838,7 +3948,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                           padding: const EdgeInsets.only(right: 8),
                                                           child: Text(
                                                             song.album == 'Spotify Import'
-                                                                ? 'Desconocido'
+                                                                ? AppStrings.t(lang, 'unknown')
                                                                 : song.album,
                                                             maxLines: 1,
                                                             overflow: TextOverflow.ellipsis,
@@ -3880,7 +3990,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                                   ),
                                                                   const SizedBox(width: 4),
                                                                   Tooltip(
-                                                                    message: 'Cancelar descarga',
+                                                                    message: AppStrings.t(
+                                                                      lang,
+                                                                      'cancel_download',
+                                                                    ),
                                                                     child: InkWell(
                                                                       onTap: () => downloader
                                                                           .cancelSongDownload(
@@ -3976,7 +4089,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               ),
                                               const SizedBox(width: 10),
                                               Text(
-                                                isLocal ? 'Añadir a la cola' : 'No descargada',
+                                                isLocal
+                                                    ? AppStrings.t(lang, 'add_to_queue')
+                                                    : AppStrings.t(lang, 'not_downloaded'),
                                                 style: TextStyle(
                                                   color: isLocal ? Colors.black : Colors.white70,
                                                   fontWeight: FontWeight.bold,
@@ -4186,6 +4301,7 @@ class _EditablePlaylistCover extends StatefulWidget {
   final String? customCoverPath;
   final List<Song> songs;
   final bool isMobile;
+  final String editPhotoLabel;
   final VoidCallback onEdit;
 
   const _EditablePlaylistCover({
@@ -4193,6 +4309,7 @@ class _EditablePlaylistCover extends StatefulWidget {
     required this.customCoverPath,
     required this.songs,
     required this.isMobile,
+    required this.editPhotoLabel,
     required this.onEdit,
   });
 
@@ -4228,14 +4345,14 @@ class _EditablePlaylistCoverState extends State<_EditablePlaylistCover> {
                     color: Colors.black.withValues(alpha: 0.65),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Column(
+                  child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.edit, color: Colors.white, size: 28),
-                      SizedBox(height: 6),
+                      const Icon(Icons.edit, color: Colors.white, size: 28),
+                      const SizedBox(height: 6),
                       Text(
-                        'Editar foto',
-                        style: TextStyle(
+                        widget.editPhotoLabel,
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 12,
                           fontWeight: FontWeight.bold,

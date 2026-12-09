@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../data/database.dart';
 import 'app_settings_service.dart';
+import 'lyrics_service.dart';
 
 enum PlaybackContextType { library, playlist, album, artist, search, recents, onlineDetail }
 
@@ -18,6 +19,7 @@ class AudioPlayerService extends ChangeNotifier {
   final AudioPlayer _player = AudioPlayer();
   final AppDatabase? _db;
   final AppSettingsService? _settings;
+  final LyricsService? _lyricsService;
   final StreamController<String> _errorController = StreamController<String>.broadcast();
 
   Song? _currentSong;
@@ -42,6 +44,14 @@ class AudioPlayerService extends ChangeNotifier {
   int _loadToken = 0;
   ProcessingState _lastProcessingState = ProcessingState.idle;
 
+  // Estado de letras en la notificación de Android
+  bool _showNotificationLyrics = false;
+  bool _isLoadingNotificationLyrics = false;
+  LyricsData? _notificationLyrics;
+  String? _notificationLyricsSongId;
+  int _lastNotificationLyricIndex = -2;
+  int _lyricsLoadToken = 0;
+
   File? _stateFile;
   String? _lastSavedJson;
   Timer? _saveDebounceTimer;
@@ -61,6 +71,7 @@ class AudioPlayerService extends ChangeNotifier {
   bool get isPlaying => _player.playing;
   bool get isShuffle => _isShuffle;
   LoopMode get loopMode => _loopMode;
+  bool get showNotificationLyrics => _showNotificationLyrics;
   List<Song> get priorityQueue => List.unmodifiable(_priorityQueue);
   List<Song> get upNextQueue => List.unmodifiable(_upNextContext);
   Stream<String> get errorStream => _errorController.stream;
@@ -91,7 +102,7 @@ class AudioPlayerService extends ChangeNotifier {
     return Duration.zero;
   }
 
-  AudioPlayerService([this._db, this._settings]) {
+  AudioPlayerService([this._db, this._settings, this._lyricsService]) {
     _playerStateSub = _player.playerStateStream.listen((state) {
       final justCompleted = state.processingState == ProcessingState.completed &&
           _lastProcessingState != ProcessingState.completed;
@@ -111,7 +122,7 @@ class AudioPlayerService extends ChangeNotifier {
     _durationSub = _player.durationStream.listen((duration) {
       if (duration != null && duration > Duration.zero && _currentSong != null) {
         _restoredDuration = duration;
-        _androidHandler?.updateSong(_currentSong!, durationOverride: duration);
+        _refreshAndroidMediaItem(durationOverride: duration);
         notifyListeners();
       }
     });
@@ -126,6 +137,9 @@ class AudioPlayerService extends ChangeNotifier {
           _scheduleSaveState();
         }
       }
+      if (Platform.isAndroid && _showNotificationLyrics) {
+        _updateNotificationLyricForPosition(pos);
+      }
     });
 
     if (Platform.isAndroid) {
@@ -133,6 +147,166 @@ class AudioPlayerService extends ChangeNotifier {
     }
 
     unawaited(_restoreState());
+  }
+
+  Future<void> toggleNotificationLyrics() async {
+    _showNotificationLyrics = !_showNotificationLyrics;
+    _lastNotificationLyricIndex = -2;
+
+    if (!_showNotificationLyrics) {
+      _refreshAndroidMediaItem();
+      _syncNotificationState();
+      notifyListeners();
+      return;
+    }
+
+    final song = _currentSong;
+    if (song == null) {
+      _syncNotificationState();
+      notifyListeners();
+      return;
+    }
+
+    _syncNotificationState();
+    notifyListeners();
+
+    if (_notificationLyricsSongId != song.id) {
+      await _loadLyricsForNotification(song);
+    } else {
+      _updateNotificationLyricForPosition(currentPosition, force: true);
+    }
+  }
+
+  Future<void> _loadLyricsForNotification(Song song) async {
+    final service = _lyricsService;
+    if (service == null) return;
+
+    final token = ++_lyricsLoadToken;
+    _isLoadingNotificationLyrics = true;
+    _notificationLyricsSongId = song.id;
+    _notificationLyrics = null;
+    _lastNotificationLyricIndex = -2;
+
+    if (_showNotificationLyrics && Platform.isAndroid) {
+      _androidHandler?.updateSong(
+        song,
+        durationOverride: currentDuration,
+        titleOverride: 'Buscando letra...',
+        artistOverride: '${song.title} • ${song.artist}',
+      );
+    }
+
+    try {
+      final data = await service.getLyrics(song);
+      if (token != _lyricsLoadToken || _currentSong?.id != song.id) return;
+      _notificationLyrics = data;
+      _isLoadingNotificationLyrics = false;
+      if (_showNotificationLyrics && Platform.isAndroid) {
+        _updateNotificationLyricForPosition(currentPosition, force: true);
+      }
+    } catch (_) {
+      if (token != _lyricsLoadToken) return;
+      _notificationLyrics = null;
+      _isLoadingNotificationLyrics = false;
+      if (_showNotificationLyrics && Platform.isAndroid) {
+        _updateNotificationLyricForPosition(currentPosition, force: true);
+      }
+    }
+  }
+
+  int _findActiveLyricIndex(List<LyricLine> lines, Duration effectivePos) {
+    if (lines.isEmpty) return -1;
+    int low = 0;
+    int high = lines.length - 1;
+    int result = -1;
+    while (low <= high) {
+      final mid = (low + high) >> 1;
+      if (lines[mid].timestamp <= effectivePos) {
+        result = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return result;
+  }
+
+  void _updateNotificationLyricForPosition(Duration position, {bool force = false}) {
+    final song = _currentSong;
+    if (song == null || !_showNotificationLyrics || !Platform.isAndroid) return;
+    if (_isLoadingNotificationLyrics) return;
+
+    final data = _notificationLyrics;
+    final subLine = '${song.title} • ${song.artist}';
+
+    if (data == null || data.isEmpty) {
+      if (force || _lastNotificationLyricIndex != -3) {
+        _lastNotificationLyricIndex = -3;
+        _androidHandler?.updateSong(
+          song,
+          durationOverride: currentDuration,
+          titleOverride: 'Sin letra disponible',
+          artistOverride: subLine,
+        );
+      }
+      return;
+    }
+
+    if (data.isInstrumental && !data.hasSynced && !data.hasPlain) {
+      if (force || _lastNotificationLyricIndex != -4) {
+        _lastNotificationLyricIndex = -4;
+        _androidHandler?.updateSong(
+          song,
+          durationOverride: currentDuration,
+          titleOverride: '♪ Instrumental ♪',
+          artistOverride: subLine,
+        );
+      }
+      return;
+    }
+
+    if (!data.hasSynced) {
+      if (force || _lastNotificationLyricIndex != -5) {
+        _lastNotificationLyricIndex = -5;
+        final firstLine = (data.plainLyrics ?? '')
+            .split('\n')
+            .map((l) => l.trim())
+            .firstWhere((l) => l.isNotEmpty, orElse: () => 'Letra sin sincronizar');
+        _androidHandler?.updateSong(
+          song,
+          durationOverride: currentDuration,
+          titleOverride: firstLine,
+          artistOverride: subLine,
+        );
+      }
+      return;
+    }
+
+    final effectivePos = position + Duration(milliseconds: data.offsetMs);
+    final activeIndex = _findActiveLyricIndex(data.syncedLines, effectivePos);
+    if (!force && activeIndex == _lastNotificationLyricIndex) return;
+    _lastNotificationLyricIndex = activeIndex;
+
+    final String lineText = activeIndex >= 0
+        ? data.syncedLines[activeIndex].text
+        : '♪ ${song.title}';
+
+    _androidHandler?.updateSong(
+      song,
+      durationOverride: currentDuration,
+      titleOverride: lineText,
+      artistOverride: subLine,
+    );
+  }
+
+  void _refreshAndroidMediaItem({Duration? durationOverride}) {
+    final song = _currentSong;
+    if (!Platform.isAndroid || song == null) return;
+    if (_showNotificationLyrics) {
+      _updateNotificationLyricForPosition(currentPosition, force: true);
+    } else {
+      _androidHandler?.updateSong(song, durationOverride: durationOverride ?? currentDuration);
+    }
   }
 
   Future<File> _getStateFile() async {
@@ -418,6 +592,7 @@ class AudioPlayerService extends ChangeNotifier {
     if (_isLoadingTrack || _currentTrackFailed) return;
     if (_loopMode == LoopMode.one && _currentSong != null) {
       _lastKnownPositionMs = 0;
+      _lastNotificationLyricIndex = -2;
       await _player.seek(Duration.zero);
       unawaited(
         _player.play().catchError((Object e) {
@@ -435,6 +610,9 @@ class AudioPlayerService extends ChangeNotifier {
     _currentTrackFailed = false;
     _lastKnownPositionMs = 0;
     _restoredDuration = Duration.zero;
+    _notificationLyrics = null;
+    _notificationLyricsSongId = null;
+    _lastNotificationLyricIndex = -2;
     try {
       await _player.stop();
     } catch (_) {}
@@ -543,6 +721,9 @@ class AudioPlayerService extends ChangeNotifier {
     _currentTrackFailed = false;
     _currentSong = song;
     _lastKnownPositionMs = 0;
+    _notificationLyrics = null;
+    _notificationLyricsSongId = null;
+    _lastNotificationLyricIndex = -2;
     _restoredDuration =
         song.durationSeconds > 0 ? Duration(seconds: song.durationSeconds) : Duration.zero;
     notifyListeners();
@@ -555,6 +736,9 @@ class AudioPlayerService extends ChangeNotifier {
       final handler = await _ensureAndroidMediaHandler();
       if (token != _loadToken) return;
       handler?.updateSong(song);
+      if (_showNotificationLyrics) {
+        unawaited(_loadLyricsForNotification(song));
+      }
     }
 
     try {
@@ -590,7 +774,7 @@ class AudioPlayerService extends ChangeNotifier {
       }
 
       if (Platform.isAndroid && loadedDuration != null) {
-        _androidHandler?.updateSong(song, durationOverride: loadedDuration);
+        _refreshAndroidMediaItem(durationOverride: loadedDuration);
       }
 
       _lastProcessingState = _player.processingState;
@@ -706,8 +890,8 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
     if (Platform.isAndroid && _currentSong != null) {
-      final handler = await _ensureAndroidMediaHandler();
-      handler?.updateSong(_currentSong!, durationOverride: currentDuration);
+      await _ensureAndroidMediaHandler();
+      _refreshAndroidMediaItem(durationOverride: currentDuration);
     }
     unawaited(
       _player.play().catchError((Object e) {
@@ -836,6 +1020,9 @@ class AudioPlayerService extends ChangeNotifier {
     if (_currentTrackFailed) return;
     _lastKnownPositionMs = max(0, position.inMilliseconds);
     await _player.seek(position);
+    if (Platform.isAndroid && _showNotificationLyrics) {
+      _updateNotificationLyricForPosition(position, force: true);
+    }
     _syncNotificationState();
     unawaited(saveStateNow());
     notifyListeners();
@@ -863,6 +1050,7 @@ class AudioPlayerService extends ChangeNotifier {
 }
 
 class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
+  static const String _actionToggleLyrics = 'toggle_lyrics';
   AudioPlayerService _service;
 
   _MusicAudioHandler(this._service);
@@ -871,15 +1059,20 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
     _service = service;
   }
 
-  void updateSong(Song song, {Duration? durationOverride}) {
+  void updateSong(
+    Song song, {
+    Duration? durationOverride,
+    String? titleOverride,
+    String? artistOverride,
+  }) {
     final duration = durationOverride ??
         (song.durationSeconds > 0 ? Duration(seconds: song.durationSeconds) : null);
 
     mediaItem.add(
       MediaItem(
         id: song.id,
-        title: song.title,
-        artist: song.artist,
+        title: titleOverride ?? song.title,
+        artist: artistOverride ?? song.artist,
         album: song.album,
         duration: duration,
         artUri: (song.coverUrl != null && song.coverUrl!.isNotEmpty)
@@ -917,6 +1110,13 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
           MediaControl.skipToPrevious,
           if (playing) MediaControl.pause else MediaControl.play,
           MediaControl.skipToNext,
+          MediaControl.custom(
+            androidIcon: _service.showNotificationLyrics
+                ? 'drawable/ic_lyrics_on'
+                : 'drawable/ic_lyrics_off',
+            label: 'Letra',
+            name: _actionToggleLyrics,
+          ),
         ],
         systemActions: const {
           MediaAction.seek,
@@ -931,6 +1131,15 @@ class _MusicAudioHandler extends BaseAudioHandler with SeekHandler {
         speed: player.speed,
       ),
     );
+  }
+
+  @override
+  Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async {
+    if (name == _actionToggleLyrics) {
+      await _service.toggleNotificationLyrics();
+      return null;
+    }
+    return super.customAction(name, extras);
   }
 
   @override

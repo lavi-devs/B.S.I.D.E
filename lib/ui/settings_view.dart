@@ -11,7 +11,7 @@ import '../services/app_localizations.dart';
 import '../services/app_settings_service.dart';
 import '../state/providers.dart';
 
-enum _SettingsSection {
+enum SettingsSection {
   playback,
   downloads,
   sync,
@@ -54,9 +54,16 @@ class _ScannedFolderInfo {
 }
 
 class SettingsView extends ConsumerStatefulWidget {
+  final SettingsSection? activeSection;
+  final ValueChanged<SettingsSection?> onSectionChanged;
   final VoidCallback onClose;
 
-  const SettingsView({super.key, required this.onClose});
+  const SettingsView({
+    super.key,
+    required this.activeSection,
+    required this.onSectionChanged,
+    required this.onClose,
+  });
 
   @override
   ConsumerState<SettingsView> createState() => _SettingsViewState();
@@ -70,8 +77,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   double _targetScrollOffset = 0.0;
   bool _isSmoothScrolling = false;
   int _smoothScrollToken = 0;
-
-  _SettingsSection? _activeSection;
 
   bool _isUpdatingYtDlp = false;
   bool _isScanningFolder = false;
@@ -89,6 +94,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       text: ref.read(appSettingsProvider).customAccentHex,
     );
     _refreshStorageStats();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeSection != widget.activeSection) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _resetScroll());
+    }
   }
 
   @override
@@ -128,18 +141,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
-  void _openSection(_SettingsSection section) {
-    setState(() => _activeSection = section);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _resetScroll());
+  void _openSection(SettingsSection section) {
+    widget.onSectionChanged(section);
   }
 
   void _goBack() {
-    if (_activeSection != null) {
-      setState(() => _activeSection = null);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _resetScroll());
-    } else {
-      widget.onClose();
-    }
+    widget.onClose();
   }
 
   void _handleDesktopPointerSignal(PointerSignalEvent event) {
@@ -566,7 +573,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     foregroundColor: Colors.black,
                   ),
                   onPressed: () => Navigator.pop(dialogCtx),
-                  child: const Text('Cerrar'),
+                  child: Text(AppStrings.t(settings.language, 'close')),
                 ),
               ],
             );
@@ -576,23 +583,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
-  String _sectionTitle(_SettingsSection? section, AppLanguage lang) {
+  String _sectionTitle(SettingsSection? section, AppLanguage lang) {
     switch (section) {
       case null:
         return AppStrings.t(lang, 'settings');
-      case _SettingsSection.playback:
+      case SettingsSection.playback:
         return AppStrings.t(lang, 'sec_playback');
-      case _SettingsSection.downloads:
+      case SettingsSection.downloads:
         return AppStrings.t(lang, 'sec_downloads');
-      case _SettingsSection.sync:
+      case SettingsSection.sync:
         return AppStrings.t(lang, 'sec_sync');
-      case _SettingsSection.library:
+      case SettingsSection.library:
         return AppStrings.t(lang, 'sec_library');
-      case _SettingsSection.appearance:
+      case SettingsSection.appearance:
         return AppStrings.t(lang, 'sec_appearance');
-      case _SettingsSection.language:
+      case SettingsSection.language:
         return AppStrings.t(lang, 'sec_language');
-      case _SettingsSection.storage:
+      case SettingsSection.storage:
         return AppStrings.t(lang, 'sec_storage');
     }
   }
@@ -770,14 +777,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         title: AppStrings.t(lang, 'sec_playback'),
         subtitle: AppStrings.t(lang, 'sec_playback_sub'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.playback),
+        onTap: () => _openSection(SettingsSection.playback),
       ),
       _buildCategoryTile(
         icon: Icons.download_for_offline_outlined,
         title: AppStrings.t(lang, 'sec_downloads'),
         subtitle: AppStrings.t(lang, 'sec_downloads_sub'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.downloads),
+        onTap: () => _openSection(SettingsSection.downloads),
       ),
       _buildCategoryTile(
         icon: Icons.sync_rounded,
@@ -785,41 +792,41 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         subtitle: AppStrings.t(lang, 'sec_sync_sub'),
         badge: AppStrings.t(lang, 'coming_soon'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.sync),
+        onTap: () => _openSection(SettingsSection.sync),
       ),
       _buildCategoryTile(
         icon: Icons.library_music_outlined,
         title: AppStrings.t(lang, 'sec_library'),
         subtitle: AppStrings.t(lang, 'sec_library_sub'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.library),
+        onTap: () => _openSection(SettingsSection.library),
       ),
       _buildCategoryTile(
         icon: Icons.palette_outlined,
         title: AppStrings.t(lang, 'sec_appearance'),
         subtitle: AppStrings.t(lang, 'sec_appearance_sub'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.appearance),
+        onTap: () => _openSection(SettingsSection.appearance),
       ),
       _buildCategoryTile(
         icon: Icons.language,
         title: AppStrings.t(lang, 'sec_language'),
         subtitle: AppStrings.t(lang, 'sec_language_sub'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.language),
+        onTap: () => _openSection(SettingsSection.language),
       ),
       _buildCategoryTile(
         icon: Icons.storage_outlined,
         title: AppStrings.t(lang, 'sec_storage'),
         subtitle: AppStrings.t(lang, 'sec_storage_sub'),
         accent: accent,
-        onTap: () => _openSection(_SettingsSection.storage),
+        onTap: () => _openSection(SettingsSection.storage),
       ),
     ];
   }
 
   List<Widget> _buildSectionDetails(
-    _SettingsSection section,
+    SettingsSection section,
     AppSettingsService settings,
     List<Song> allSongs,
     Color accent,
@@ -828,7 +835,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     const div = Divider(height: 1, color: Color(0xFF242424));
 
     switch (section) {
-      case _SettingsSection.playback:
+      case SettingsSection.playback:
         return [
           _buildOptionGroup([
             SwitchListTile(
@@ -942,7 +949,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ];
 
-      case _SettingsSection.downloads:
+      case SettingsSection.downloads:
         return [
           _buildOptionGroup([
             ListTile(
@@ -1086,7 +1093,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ];
 
-      case _SettingsSection.sync:
+      case SettingsSection.sync:
         return [
           _buildOptionGroup([
             ListTile(
@@ -1111,7 +1118,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ];
 
-      case _SettingsSection.library:
+      case SettingsSection.library:
         final scannedFolders = _computeScannedFolders(allSongs);
         return [
           _buildOptionGroup([
@@ -1348,7 +1355,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ];
 
-      case _SettingsSection.appearance:
+      case SettingsSection.appearance:
         final previewColor = AppSettingsService.parseHexColor(_hexController.text);
         final customSavedColor =
             AppSettingsService.parseHexColor(settings.customAccentHex) ?? accent;
@@ -1431,9 +1438,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'Color personalizado (Hexadecimal)',
-                    style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600),
+                  Text(
+                    AppStrings.t(lang, 'custom_hex_color'),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -1515,9 +1526,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         ),
                         onPressed: () => _applyCustomHex(settings),
-                        child: const Text(
-                          'Aplicar',
-                          style: TextStyle(fontWeight: FontWeight.bold),
+                        child: Text(
+                          AppStrings.t(lang, 'apply'),
+                          style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                       ),
                     ],
@@ -1555,7 +1566,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ];
 
-      case _SettingsSection.language:
+      case SettingsSection.language:
         return [
           _buildOptionGroup([
             Padding(
@@ -1605,7 +1616,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ]),
         ];
 
-      case _SettingsSection.storage:
+      case SettingsSection.storage:
         final usedDownloads = _storageStats?.downloadsBytes ?? 0;
         final limitRatio = settings.storageLimitBytes > 0
             ? (usedDownloads / settings.storageLimitBytes).clamp(0.0, 1.0)
@@ -1737,7 +1748,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '(~${settings.estimatedMbPerSong.toStringAsFixed(1)} MB / canción según tu calidad actual)',
+                            '(~${settings.estimatedMbPerSong.toStringAsFixed(1)} MB / ${AppStrings.t(lang, 'song_singular')})',
                             style: const TextStyle(color: Colors.grey, fontSize: 11),
                           ),
                           const SizedBox(height: 10),
@@ -1837,6 +1848,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final allSongs = ref.watch(songsStreamProvider).value ?? const <Song>[];
+    final activeSection = widget.activeSection;
 
     return ListenableBuilder(
       listenable: settings,
@@ -1875,14 +1887,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                _sectionTitle(_activeSection, lang),
+                                _sectionTitle(activeSection, lang),
                                 style: const TextStyle(
                                   fontSize: 21,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,
                                 ),
                               ),
-                              if (_activeSection == null)
+                              if (activeSection == null)
                                 Text(
                                   AppStrings.t(lang, 'settings_subtitle'),
                                   style: const TextStyle(color: Colors.grey, fontSize: 12),
@@ -1910,12 +1922,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             child: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 160),
                               child: Column(
-                                key: ValueKey(_activeSection?.name ?? 'root'),
+                                key: ValueKey(activeSection?.name ?? 'root'),
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: _activeSection == null
+                                children: activeSection == null
                                     ? _buildMainCategories(settings, accent)
                                     : _buildSectionDetails(
-                                        _activeSection!,
+                                        activeSection,
                                         settings,
                                         allSongs,
                                         accent,

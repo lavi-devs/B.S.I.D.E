@@ -1,9 +1,5 @@
 package com.example.mi_musica_app
 
-// IMPORTANTE: Mantén aquí tu primera línea "package ..." original
-
-// IMPORTANTE: Mantén aquí tu primera línea "package ..." original
-
 import android.os.Handler
 import android.os.Looper
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -16,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "mi_musica/yt_dlp"
+    private val lyricsChannelName = "mi_musica/lyrics_notification"
     private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeDownloads = AtomicInteger(0)
@@ -53,6 +50,44 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // Canal 1: Notificación personalizada de letra sincronizada
+        val lyricsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, lyricsChannelName)
+        LyricsNotificationManager.onActionFromNotification = { actionName ->
+            mainHandler.post {
+                lyricsChannel.invokeMethod("onAction", actionName)
+            }
+        }
+
+        lyricsChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "showOrUpdate" -> {
+                    val songHeader = call.argument<String>("songHeader") ?: "Mi Música"
+                    val prevLine = call.argument<String>("prevLine") ?: ""
+                    val currentLine = call.argument<String>("currentLine") ?: ""
+                    val nextLine = call.argument<String>("nextLine") ?: ""
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+
+                    LyricsNotificationManager.showOrUpdate(
+                        applicationContext,
+                        songHeader = songHeader,
+                        prevLine = prevLine,
+                        currentLine = currentLine,
+                        nextLine = nextLine,
+                        isPlaying = isPlaying
+                    )
+                    result.success(true)
+                }
+
+                "hide" -> {
+                    LyricsNotificationManager.hide(applicationContext)
+                    result.success(true)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        // Canal 2: Motor de descargas yt-dlp
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
 
         channel.setMethodCallHandler { call, result ->

@@ -85,7 +85,8 @@ final playlistSongsMapStreamProvider = StreamProvider<PlaylistSongsMap>((ref) {
 final audioPlayerProvider = Provider<AudioPlayerService>((ref) {
   final db = ref.watch(databaseProvider);
   final settings = ref.watch(appSettingsProvider);
-  final service = AudioPlayerService(db, settings);
+  final lyrics = ref.watch(lyricsServiceProvider);
+  final service = AudioPlayerService(db, settings, lyrics);
   ref.onDispose(() => service.dispose());
   return service;
 });

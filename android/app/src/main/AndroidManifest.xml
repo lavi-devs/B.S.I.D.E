@@ -46,6 +46,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Receptor de controles de la notificación personalizada de letra -->
+        <receiver
+            android:name=".LyricsNotificationReceiver"
+            android:exported="false" />
+
         <!-- Servicio de notificación multimedia interactiva (audio_service) -->
         <service
             android:name="com.ryanheise.audioservice.AudioService"
