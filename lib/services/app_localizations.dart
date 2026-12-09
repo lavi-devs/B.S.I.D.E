@@ -16,6 +16,25 @@ class AppStrings {
     return '$count $unit';
   }
 
+  static String minutesLabel(AppLanguage lang, int minutes) {
+    return '$minutes ${t(lang, 'minutes_unit')}';
+  }
+
+  static String hourLabel(AppLanguage lang, int hours) {
+    return '$hours ${t(lang, 'hour_singular')}';
+  }
+
+  static String downloadFirstQueue(AppLanguage lang, String title) {
+    switch (lang) {
+      case AppLanguage.esEs:
+        return 'Descarga "$title" primero para añadirla a la cola';
+      case AppLanguage.en:
+        return 'Download "$title" first to add it to the queue';
+      case AppLanguage.de:
+        return 'Lade "$title" zuerst herunter, um ihn zur Warteschlange hinzuzufügen';
+    }
+  }
+
   static const Map<AppLanguage, Map<String, String>> _translations = {
     AppLanguage.esEs: {
       // Navegación y barra superior
@@ -29,6 +48,7 @@ class AppStrings {
       'maximize': 'Maximizar',
       'restore': 'Restaurar',
       'close': 'Cerrar',
+      'cancel': 'Cancelar',
       'clear_search': 'Limpiar búsqueda',
       'search_hint': '¿Qué quieres reproducir?',
       'playing_from': 'REPRODUCIENDO DESDE',
@@ -88,8 +108,9 @@ class AppStrings {
       'open_queue': 'Abrir cola',
       'no_more_in_queue': 'No hay más canciones en la cola.',
 
-      // Reproductor y Cola
+      // Reproductor, Cola y Temporizador móvil
       'select_song': 'Selecciona una canción',
+      'no_song': 'Sin canción',
       'shuffle': 'Aleatorio',
       'previous': 'Anterior',
       'next': 'Siguiente',
@@ -111,6 +132,89 @@ class AppStrings {
       'next_in_list_upper': 'SIGUIENTE EN LA LISTA',
       'no_more_in_list': 'No hay más canciones pendientes en la lista actual.',
       'skip_from_upnext': 'Omitir de siguientes',
+      'sleep_timer': 'Temporizador de apagado',
+      'sleep_timer_short': 'Temporizador',
+      'end_of_track': 'Fin de pista',
+      'end_of_track_full': 'Al terminar esta canción',
+      'disable_timer': 'Desactivar temporizador',
+      'custom_time': 'Tiempo personalizado...',
+      'custom_timer_title': 'Temporizador personalizado',
+      'minutes_hint': 'Minutos (ej. 20)',
+      'min_unit': 'min',
+      'minutes_unit': 'minutos',
+      'hour_singular': 'hora',
+      'activate': 'Activar',
+      'sleep_will_pause_in': 'La música se pausará en',
+      'sleep_will_pause_end': 'La música se pausará al terminar esta canción',
+      'song_lyrics_tooltip': 'Letra de la canción',
+      'rewind_30s': 'Retroceder 30 segundos',
+      'forward_30s': 'Avanzar 30 segundos',
+
+      // Vista de Letras (LyricsView)
+      'play_song_for_lyrics': 'Reproduce una canción para ver su letra',
+      'delay_lyrics': 'Retrasar letra (-0.5s)',
+      'advance_lyrics': 'Adelantar letra (+0.5s)',
+      'search_lyrics_again': 'Buscar letra de nuevo',
+      'close_lyrics': 'Cerrar letra',
+      'searching_lyrics': 'Buscando letra sincronizada...',
+      'lyrics_not_found': 'No hemos encontrado la letra de esta canción',
+      'lyrics_not_found_hint':
+          'Puedes intentarlo de nuevo o añadir un archivo .lrc junto a tu canción.',
+      'retry_search': 'Reintentar búsqueda',
+      'instrumental_title': 'Esta canción es instrumental',
+      'enjoy_music': 'Disfruta de la música.',
+      'sync_lyrics_btn': 'Sincronizar',
+      'plain_lyrics_badge': 'Letra sin sincronización automática',
+
+      // Buscador (SearchView)
+      'search_all': 'Todo',
+      'in_your_library': 'En tu biblioteca',
+      'in_your_library_upper': 'EN TU BIBLIOTECA',
+      'online': 'Online',
+      'explore_online_upper': 'EXPLORAR ONLINE',
+      'songs': 'Canciones',
+      'artists': 'Artistas',
+      'albums': 'Álbumes',
+      'playlists': 'Playlists',
+      'all_versions': 'Todas las versiones',
+      'original_remaster': 'Original / Remaster',
+      'remix': 'Remix',
+      'extended': 'Extendido',
+      'live_version': 'Live / Directo',
+      'speed_slow_8d': 'Speed Up / Slowed / 8D',
+      'instrumental_karaoke': 'Instrumental / Karaoke',
+      'see_all': 'Ver todo',
+      'search_empty_title': 'Busca canciones, artistas, álbumes o playlists',
+      'search_empty_sub':
+          'Filtra por origen, categoría o tipo de versión (Remix, Live, Slowed, Instrumental...).',
+      'no_local_results': 'No se encontraron resultados en tu biblioteca con estos filtros.',
+      'no_online_results': 'No se encontraron resultados online con estos filtros.',
+      'min_chars_online': 'Escribe al menos 2 caracteres para buscar en el catálogo online.',
+      'online_error': 'No se pudo conectar para buscar online. Comprueba tu conexión.',
+      'offline_search_notice':
+          'Modo solo offline activado. Desactívalo en Configuración > Apariencia e Interfaz para buscar online.',
+      'offline_detail_notice':
+          'Modo solo offline activado. Desactívalo en Configuración para cargar contenido online.',
+      'retry': 'Reintentar',
+      'online_songs': 'Canciones online',
+      'online_artists': 'Artistas online',
+      'online_artist': 'Artista online',
+      'online_albums': 'Álbumes online',
+      'online_playlists': 'Playlists online',
+      'online_album_upper': 'ÁLBUM ONLINE',
+      'online_artist_upper': 'ARTISTA ONLINE • POPULARES',
+      'online_playlist_upper': 'PLAYLIST ONLINE',
+      'save_as_playlist': 'Guardar como Playlist',
+      'download_all': 'Descargar todas',
+      'download_now': 'Descargar ahora',
+      'download_song': 'Descargar canción',
+      'play_on_device': 'Reproducir (en dispositivo)',
+      'add_to_playlist': 'Añadir a una playlist',
+      'add_to_playlist_dots': 'Añadir a una playlist...',
+      'view_songs': 'Ver canciones',
+      'go_to_queue': 'Ir a la cola',
+      'no_songs_available': 'No hay canciones disponibles.',
+      'online_load_error': 'No se pudieron cargar las canciones online.',
 
       // Listas de canciones y filtros
       'filter_in_list': 'Filtrar en esta lista...',
@@ -247,6 +351,7 @@ class AppStrings {
       'maximize': 'Maximize',
       'restore': 'Restore',
       'close': 'Close',
+      'cancel': 'Cancel',
       'clear_search': 'Clear search',
       'search_hint': 'What do you want to play?',
       'playing_from': 'PLAYING FROM',
@@ -306,8 +411,9 @@ class AppStrings {
       'open_queue': 'Open queue',
       'no_more_in_queue': 'No more songs in queue.',
 
-      // Player & Queue
+      // Player, Queue & Mobile Sleep Timer
       'select_song': 'Select a song',
+      'no_song': 'No song',
       'shuffle': 'Shuffle',
       'previous': 'Previous',
       'next': 'Next',
@@ -329,6 +435,88 @@ class AppStrings {
       'next_in_list_upper': 'NEXT FROM LIST',
       'no_more_in_list': 'No more upcoming songs in the current list.',
       'skip_from_upnext': 'Remove from up next',
+      'sleep_timer': 'Sleep timer',
+      'sleep_timer_short': 'Sleep timer',
+      'end_of_track': 'End of track',
+      'end_of_track_full': 'When this song ends',
+      'disable_timer': 'Turn off timer',
+      'custom_time': 'Custom time...',
+      'custom_timer_title': 'Custom timer',
+      'minutes_hint': 'Minutes (e.g. 20)',
+      'min_unit': 'min',
+      'minutes_unit': 'minutes',
+      'hour_singular': 'hour',
+      'activate': 'Enable',
+      'sleep_will_pause_in': 'Music will pause in',
+      'sleep_will_pause_end': 'Music will pause when this song ends',
+      'song_lyrics_tooltip': 'Song lyrics',
+      'rewind_30s': 'Rewind 30 seconds',
+      'forward_30s': 'Forward 30 seconds',
+
+      // LyricsView
+      'play_song_for_lyrics': 'Play a song to view its lyrics',
+      'delay_lyrics': 'Delay lyrics (-0.5s)',
+      'advance_lyrics': 'Advance lyrics (+0.5s)',
+      'search_lyrics_again': 'Search lyrics again',
+      'close_lyrics': 'Close lyrics',
+      'searching_lyrics': 'Searching for synced lyrics...',
+      'lyrics_not_found': "We couldn't find lyrics for this song",
+      'lyrics_not_found_hint': 'You can try again or place a .lrc file next to your song.',
+      'retry_search': 'Retry search',
+      'instrumental_title': 'This song is instrumental',
+      'enjoy_music': 'Enjoy the music.',
+      'sync_lyrics_btn': 'Sync',
+      'plain_lyrics_badge': 'Unsynced lyrics',
+
+      // SearchView
+      'search_all': 'All',
+      'in_your_library': 'In your library',
+      'in_your_library_upper': 'IN YOUR LIBRARY',
+      'online': 'Online',
+      'explore_online_upper': 'EXPLORE ONLINE',
+      'songs': 'Songs',
+      'artists': 'Artists',
+      'albums': 'Albums',
+      'playlists': 'Playlists',
+      'all_versions': 'All versions',
+      'original_remaster': 'Original / Remaster',
+      'remix': 'Remix',
+      'extended': 'Extended',
+      'live_version': 'Live',
+      'speed_slow_8d': 'Speed Up / Slowed / 8D',
+      'instrumental_karaoke': 'Instrumental / Karaoke',
+      'see_all': 'See all',
+      'search_empty_title': 'Search songs, artists, albums, or playlists',
+      'search_empty_sub':
+          'Filter by source, category, or version (Remix, Live, Slowed, Instrumental...).',
+      'no_local_results': 'No results found in your library with these filters.',
+      'no_online_results': 'No online results found with these filters.',
+      'min_chars_online': 'Type at least 2 characters to search the online catalog.',
+      'online_error': 'Could not connect to search online. Check your connection.',
+      'offline_search_notice':
+          'Offline-only mode is enabled. Disable it in Settings > Appearance & Interface to search online.',
+      'offline_detail_notice':
+          'Offline-only mode is enabled. Disable it in Settings to load online content.',
+      'retry': 'Retry',
+      'online_songs': 'Online songs',
+      'online_artists': 'Online artists',
+      'online_artist': 'Online artist',
+      'online_albums': 'Online albums',
+      'online_playlists': 'Online playlists',
+      'online_album_upper': 'ONLINE ALBUM',
+      'online_artist_upper': 'ONLINE ARTIST • TOP TRACKS',
+      'online_playlist_upper': 'ONLINE PLAYLIST',
+      'save_as_playlist': 'Save as Playlist',
+      'download_all': 'Download all',
+      'download_now': 'Download now',
+      'download_song': 'Download song',
+      'play_on_device': 'Play (on device)',
+      'add_to_playlist': 'Add to a playlist',
+      'add_to_playlist_dots': 'Add to a playlist...',
+      'view_songs': 'View songs',
+      'go_to_queue': 'Go to queue',
+      'no_songs_available': 'No songs available.',
+      'online_load_error': 'Could not load online songs.',
 
       // Song list & filters
       'filter_in_list': 'Filter in this list...',
@@ -465,6 +653,7 @@ class AppStrings {
       'maximize': 'Maximieren',
       'restore': 'Wiederherstellen',
       'close': 'Schließen',
+      'cancel': 'Abbrechen',
       'clear_search': 'Suche leeren',
       'search_hint': 'Was möchtest du abspielen?',
       'playing_from': 'WIEDERGABE AUS',
@@ -489,7 +678,8 @@ class AppStrings {
       'view_grid': 'Rasteransicht',
       'no_playlists_yet': 'Noch keine Playlists.\nTippe auf Erstellen oder Importieren.',
       'empty_folder': 'Leerer Ordner',
-      'empty_folder_hint': 'Leerer Ordner.\nRechtsklick auf eine Playlist, um sie hierher zu verschieben.',
+      'empty_folder_hint':
+          'Leerer Ordner.\nRechtsklick auf eine Playlist, um sie hierher zu verschieben.',
       'scanning': 'Scanne...',
       'importing': 'Importiere...',
 
@@ -524,8 +714,9 @@ class AppStrings {
       'open_queue': 'Warteschlange öffnen',
       'no_more_in_queue': 'Keine weiteren Songs in der Warteschlange.',
 
-      // Player & Warteschlange
+      // Player, Warteschlange & Einschlaf-Timer
       'select_song': 'Song auswählen',
+      'no_song': 'Kein Song',
       'shuffle': 'Zufallswiedergabe',
       'previous': 'Zurück',
       'next': 'Weiter',
@@ -547,6 +738,89 @@ class AppStrings {
       'next_in_list_upper': 'ALS NÄCHSTES AUS DER LISTE',
       'no_more_in_list': 'Keine weiteren Songs in der aktuellen Liste.',
       'skip_from_upnext': 'Aus Nächsten entfernen',
+      'sleep_timer': 'Einschlaf-Timer',
+      'sleep_timer_short': 'Timer',
+      'end_of_track': 'Titelende',
+      'end_of_track_full': 'Am Ende dieses Songs',
+      'disable_timer': 'Timer ausschalten',
+      'custom_time': 'Benutzerdefinierte Zeit...',
+      'custom_timer_title': 'Benutzerdefinierter Timer',
+      'minutes_hint': 'Minuten (z. B. 20)',
+      'min_unit': 'Min.',
+      'minutes_unit': 'Minuten',
+      'hour_singular': 'Stunde',
+      'activate': 'Aktivieren',
+      'sleep_will_pause_in': 'Musik pausiert in',
+      'sleep_will_pause_end': 'Musik pausiert am Ende dieses Songs',
+      'song_lyrics_tooltip': 'Songtext',
+      'rewind_30s': '30 Sekunden zurück',
+      'forward_30s': '30 Sekunden vor',
+
+      // LyricsView
+      'play_song_for_lyrics': 'Spiele einen Song ab, um den Text zu sehen',
+      'delay_lyrics': 'Text verzögern (-0,5s)',
+      'advance_lyrics': 'Text vorziehen (+0,5s)',
+      'search_lyrics_again': 'Songtext erneut suchen',
+      'close_lyrics': 'Songtext schließen',
+      'searching_lyrics': 'Suche nach synchronisiertem Songtext...',
+      'lyrics_not_found': 'Kein Songtext für diesen Song gefunden',
+      'lyrics_not_found_hint':
+          'Du kannst es erneut versuchen oder eine .lrc-Datei neben dem Song speichern.',
+      'retry_search': 'Erneut suchen',
+      'instrumental_title': 'Dieser Song ist instrumental',
+      'enjoy_music': 'Genieße die Musik.',
+      'sync_lyrics_btn': 'Synchronisieren',
+      'plain_lyrics_badge': 'Nicht synchronisierter Songtext',
+
+      // SearchView
+      'search_all': 'Alle',
+      'in_your_library': 'In deiner Mediathek',
+      'in_your_library_upper': 'IN DEINER MEDIATHEK',
+      'online': 'Online',
+      'explore_online_upper': 'ONLINE ENTDECKEN',
+      'songs': 'Songs',
+      'artists': 'Künstler',
+      'albums': 'Alben',
+      'playlists': 'Playlists',
+      'all_versions': 'Alle Versionen',
+      'original_remaster': 'Original / Remaster',
+      'remix': 'Remix',
+      'extended': 'Extended',
+      'live_version': 'Live',
+      'speed_slow_8d': 'Speed Up / Slowed / 8D',
+      'instrumental_karaoke': 'Instrumental / Karaoke',
+      'see_all': 'Alle anzeigen',
+      'search_empty_title': 'Suche nach Songs, Künstlern, Alben oder Playlists',
+      'search_empty_sub':
+          'Filtere nach Quelle, Kategorie oder Version (Remix, Live, Slowed, Instrumental...).',
+      'no_local_results': 'Keine Ergebnisse in deiner Mediathek mit diesen Filtern.',
+      'no_online_results': 'Keine Online-Ergebnisse mit diesen Filtern.',
+      'min_chars_online': 'Gib mindestens 2 Zeichen ein, um online zu suchen.',
+      'online_error': 'Keine Verbindung zur Online-Suche. Prüfe deine Verbindung.',
+      'offline_search_notice':
+          'Nur-Offline-Modus aktiviert. Deaktiviere ihn unter Einstellungen > Darstellung & Oberfläche für die Online-Suche.',
+      'offline_detail_notice':
+          'Nur-Offline-Modus aktiviert. Deaktiviere ihn in den Einstellungen, um Online-Inhalte zu laden.',
+      'retry': 'Erneut versuchen',
+      'online_songs': 'Online-Songs',
+      'online_artists': 'Online-Künstler',
+      'online_artist': 'Online-Künstler',
+      'online_albums': 'Online-Alben',
+      'online_playlists': 'Online-Playlists',
+      'online_album_upper': 'ONLINE-ALBUM',
+      'online_artist_upper': 'ONLINE-KÜNSTLER • BELIEBT',
+      'online_playlist_upper': 'ONLINE-PLAYLIST',
+      'save_as_playlist': 'Als Playlist speichern',
+      'download_all': 'Alle herunterladen',
+      'download_now': 'Jetzt herunterladen',
+      'download_song': 'Song herunterladen',
+      'play_on_device': 'Abspielen (auf Gerät)',
+      'add_to_playlist': 'Zu Playlist hinzufügen',
+      'add_to_playlist_dots': 'Zu Playlist hinzufügen...',
+      'view_songs': 'Songs anzeigen',
+      'go_to_queue': 'Zur Warteschlange',
+      'no_songs_available': 'Keine Songs verfügbar.',
+      'online_load_error': 'Online-Songs konnten nicht geladen werden.',
 
       // Songliste & Filter
       'filter_in_list': 'In dieser Liste filtern...',

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/database.dart';
+import '../services/app_localizations.dart';
+import '../services/app_settings_service.dart';
 import '../services/lyrics_service.dart';
 import '../state/providers.dart';
 import 'cover_widgets.dart';
@@ -173,162 +175,167 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     final topGradient = Color.lerp(const Color(0xFF121212), accent, 0.24)!;
     final midGradient = Color.lerp(const Color(0xFF121212), accent, 0.09)!;
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            topGradient,
-            midGradient,
-            const Color(0xFF121212),
-          ],
-          stops: const [0.0, 0.35, 1.0],
-        ),
-      ),
-      child: currentSong == null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final lang = settings.language;
+
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                topGradient,
+                midGradient,
+                const Color(0xFF121212),
+              ],
+              stops: const [0.0, 0.35, 1.0],
+            ),
+          ),
+          child: currentSong == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.lyrics_outlined, size: 56, color: Colors.white38),
+                        const SizedBox(height: 14),
+                        Text(
+                          AppStrings.t(lang, 'play_song_for_lyrics'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        OutlinedButton(
+                          onPressed: widget.onClose,
+                          child: Text(AppStrings.t(lang, 'back')),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : Column(
                   children: [
-                    const Icon(Icons.lyrics_outlined, size: 56, color: Colors.white38),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Reproduce una canción para ver su letra',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
+                    // Cabecera con portada, título y controles de sincronización
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        widget.isMobile ? 12 : 24,
+                        widget.isMobile ? 10 : 18,
+                        widget.isMobile ? 12 : 24,
+                        10,
+                      ),
+                      child: Row(
+                        children: [
+                          SongCoverWidget(
+                            song: currentSong,
+                            size: widget.isMobile ? 44 : 52,
+                            borderRadius: 6,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  currentSong.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: widget.isMobile ? 15 : 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  currentSong.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_lyricsData != null && _lyricsData!.hasSynced)
+                            Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.35),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: Colors.white12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: AppStrings.t(lang, 'delay_lyrics'),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                    icon: const Icon(Icons.remove, size: 15, color: Colors.white70),
+                                    onPressed: () => _adjustOffset(-500),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                                    child: Text(
+                                      _formatOffset(_lyricsData!.offsetMs),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: _lyricsData!.offsetMs == 0 ? Colors.white70 : accent,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: AppStrings.t(lang, 'advance_lyrics'),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                    icon: const Icon(Icons.add, size: 15, color: Colors.white70),
+                                    onPressed: () => _adjustOffset(500),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          IconButton(
+                            tooltip: AppStrings.t(lang, 'search_lyrics_again'),
+                            icon: const Icon(Icons.refresh, color: Colors.white70, size: 20),
+                            onPressed: _isLoading
+                                ? null
+                                : () => _loadLyricsFor(currentSong!, forceRefresh: true),
+                          ),
+                          if (!widget.isMobile)
+                            IconButton(
+                              tooltip: AppStrings.t(lang, 'close_lyrics'),
+                              icon: const Icon(Icons.close, color: Colors.white70, size: 22),
+                              onPressed: widget.onClose,
+                            ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    OutlinedButton(
-                      onPressed: widget.onClose,
-                      child: const Text('Volver'),
+
+                    const Divider(height: 1, color: Colors.white12),
+
+                    // Cuerpo principal de la letra
+                    Expanded(
+                      child: _buildBody(
+                        currentSong,
+                        accent: accent,
+                        baseFontSize: settings.lyricsFontSize,
+                        lang: lang,
+                      ),
                     ),
                   ],
                 ),
-              ),
-            )
-          : Column(
-              children: [
-                // Cabecera con portada, título y controles de sincronización
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    widget.isMobile ? 12 : 24,
-                    widget.isMobile ? 10 : 18,
-                    widget.isMobile ? 12 : 24,
-                    10,
-                  ),
-                  child: Row(
-                    children: [
-                      SongCoverWidget(
-                        song: currentSong,
-                        size: widget.isMobile ? 44 : 52,
-                        borderRadius: 6,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              currentSong.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: widget.isMobile ? 15 : 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              currentSong.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_lyricsData != null && _lyricsData!.hasSynced)
-                        Container(
-                          margin: const EdgeInsets.only(right: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: Colors.white12),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Retrasar letra (-0.5s)',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                icon: const Icon(Icons.remove, size: 15, color: Colors.white70),
-                                onPressed: () => _adjustOffset(-500),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                child: Text(
-                                  _formatOffset(_lyricsData!.offsetMs),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: _lyricsData!.offsetMs == 0 ? Colors.white70 : accent,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Adelantar letra (+0.5s)',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                icon: const Icon(Icons.add, size: 15, color: Colors.white70),
-                                onPressed: () => _adjustOffset(500),
-                              ),
-                            ],
-                          ),
-                        ),
-                      IconButton(
-                        tooltip: 'Buscar letra de nuevo',
-                        icon: const Icon(Icons.refresh, color: Colors.white70, size: 20),
-                        onPressed: _isLoading
-                            ? null
-                            : () => _loadLyricsFor(currentSong!, forceRefresh: true),
-                      ),
-                      if (!widget.isMobile)
-                        IconButton(
-                          tooltip: 'Cerrar letra',
-                          icon: const Icon(Icons.close, color: Colors.white70, size: 22),
-                          onPressed: widget.onClose,
-                        ),
-                    ],
-                  ),
-                ),
-
-                const Divider(height: 1, color: Colors.white12),
-
-                // Cuerpo principal de la letra
-                Expanded(
-                  child: ListenableBuilder(
-                    listenable: settings,
-                    builder: (context, _) => _buildBody(
-                      currentSong!,
-                      accent: accent,
-                      baseFontSize: settings.lyricsFontSize,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+        );
+      },
     );
   }
 
@@ -336,6 +343,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     Song currentSong, {
     required Color accent,
     required double baseFontSize,
+    required AppLanguage lang,
   }) {
     if (_isLoading) {
       return Center(
@@ -344,9 +352,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           children: [
             CircularProgressIndicator(color: accent),
             const SizedBox(height: 14),
-            const Text(
-              'Buscando letra sincronizada...',
-              style: TextStyle(color: Colors.white70, fontSize: 14),
+            Text(
+              AppStrings.t(lang, 'searching_lyrics'),
+              style: const TextStyle(color: Colors.white70, fontSize: 14),
             ),
           ],
         ),
@@ -363,20 +371,20 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
             children: [
               const Icon(Icons.music_off_outlined, size: 52, color: Colors.white38),
               const SizedBox(height: 12),
-              const Text(
-                'No hemos encontrado la letra de esta canción',
+              Text(
+                AppStrings.t(lang, 'lyrics_not_found'),
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
-                'Puedes intentarlo de nuevo o añadir un archivo .lrc junto a tu canción.',
+              Text(
+                AppStrings.t(lang, 'lyrics_not_found_hint'),
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white60, fontSize: 13),
+                style: const TextStyle(color: Colors.white60, fontSize: 13),
               ),
               const SizedBox(height: 16),
               ElevatedButton.icon(
@@ -386,7 +394,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 ),
                 onPressed: () => _loadLyricsFor(currentSong, forceRefresh: true),
                 icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Reintentar búsqueda'),
+                label: Text(AppStrings.t(lang, 'retry_search')),
               ),
             ],
           ),
@@ -401,14 +409,18 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           children: [
             Icon(Icons.piano, size: 56, color: accent),
             const SizedBox(height: 12),
-            const Text(
-              'Esta canción es instrumental',
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+            Text(
+              AppStrings.t(lang, 'instrumental_title'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: 6),
-            const Text(
-              'Disfruta de la música.',
-              style: TextStyle(color: Colors.white60, fontSize: 13),
+            Text(
+              AppStrings.t(lang, 'enjoy_music'),
+              style: const TextStyle(color: Colors.white60, fontSize: 13),
             ),
           ],
         ),
@@ -526,9 +538,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                       _scrollToLine(activeIndex, force: true);
                     },
                     icon: const Icon(Icons.my_location, size: 16),
-                    label: const Text(
-                      'Sincronizar',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                    label: Text(
+                      AppStrings.t(lang, 'sync_lyrics_btn'),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                   ),
                 ),
@@ -557,9 +569,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
               color: Colors.white.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Text(
-              'Letra sin sincronización automática',
-              style: TextStyle(color: Colors.white70, fontSize: 12),
+            child: Text(
+              AppStrings.t(lang, 'plain_lyrics_badge'),
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
             ),
           ),
           SelectableText(

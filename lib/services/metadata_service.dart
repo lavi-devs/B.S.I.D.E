@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../data/database.dart';
+import 'app_settings_service.dart';
 
 class TrackMetadata {
   final String? album;
@@ -19,12 +20,15 @@ class TrackMetadata {
 
 class MetadataService {
   final AppDatabase _db;
+  final AppSettingsService? _settings;
   bool _isEnriching = false;
   final Map<String, String> _artistImageCache = {};
 
-  MetadataService(this._db);
+  MetadataService(this._db, [this._settings]);
 
   Future<TrackMetadata?> fetchTrackMetadata(String title, String artist) async {
+    if (_settings?.offlineOnlyMode ?? false) return null;
+
     final cleanTitle = AppDatabase.normalizeMusicText(title, isTitle: true);
     final primaryArtist = artist.split(',').first.trim();
     final cleanArtist = AppDatabase.normalizeMusicText(primaryArtist, isTitle: false);
@@ -148,7 +152,7 @@ class MetadataService {
 
   /// Rellena en segundo plano álbum real, portada y foto de artista en canciones incompletas
   Future<void> enrichMissingMetadata() async {
-    if (_isEnriching) return;
+    if (_isEnriching || (_settings?.offlineOnlyMode ?? false)) return;
     _isEnriching = true;
 
     try {
@@ -160,6 +164,7 @@ class MetadataService {
 
       final workers = List.generate(workerCount, (_) async {
         while (queue.isNotEmpty) {
+          if (_settings?.offlineOnlyMode ?? false) break;
           final song = queue.removeAt(0);
           try {
             final meta = await fetchTrackMetadata(song.title, song.artist);

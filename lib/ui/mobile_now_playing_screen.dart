@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import '../data/database.dart';
 import '../services/app_localizations.dart';
+import '../services/app_settings_service.dart';
 import '../services/sleep_timer_service.dart';
 import '../state/providers.dart';
 import 'cover_widgets.dart';
@@ -121,15 +122,16 @@ class MobileNowPlayingScreen extends ConsumerWidget {
     BuildContext context,
     SleepTimerService sleepTimer,
     bool hasSong,
+    AppLanguage lang,
   ) async {
     final accent = Theme.of(context).colorScheme.primary;
     final presets = <({String label, Duration duration})>[
-      (label: '5 minutos', duration: const Duration(minutes: 5)),
-      (label: '10 minutos', duration: const Duration(minutes: 10)),
-      (label: '15 minutos', duration: const Duration(minutes: 15)),
-      (label: '30 minutos', duration: const Duration(minutes: 30)),
-      (label: '45 minutos', duration: const Duration(minutes: 45)),
-      (label: '1 hora', duration: const Duration(hours: 1)),
+      (label: AppStrings.minutesLabel(lang, 5), duration: const Duration(minutes: 5)),
+      (label: AppStrings.minutesLabel(lang, 10), duration: const Duration(minutes: 10)),
+      (label: AppStrings.minutesLabel(lang, 15), duration: const Duration(minutes: 15)),
+      (label: AppStrings.minutesLabel(lang, 30), duration: const Duration(minutes: 30)),
+      (label: AppStrings.minutesLabel(lang, 45), duration: const Duration(minutes: 45)),
+      (label: AppStrings.hourLabel(lang, 1), duration: const Duration(hours: 1)),
     ];
 
     await showModalBottomSheet<void>(
@@ -163,10 +165,10 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                         children: [
                           Icon(Icons.timer_outlined, color: accent),
                           const SizedBox(width: 10),
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              'Temporizador de apagado',
-                              style: TextStyle(
+                              AppStrings.t(lang, 'sleep_timer'),
+                              style: const TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white,
@@ -182,7 +184,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                               ),
                               child: Text(
                                 sleepTimer.stopAtEndOfTrack
-                                    ? 'Fin de pista'
+                                    ? AppStrings.t(lang, 'end_of_track')
                                     : sleepTimer.shortLabel,
                                 style: TextStyle(
                                   color: accent,
@@ -198,9 +200,9 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                     if (sleepTimer.isActive)
                       ListTile(
                         leading: const Icon(Icons.timer_off_outlined, color: Colors.redAccent),
-                        title: const Text(
-                          'Desactivar temporizador',
-                          style: TextStyle(
+                        title: Text(
+                          AppStrings.t(lang, 'disable_timer'),
+                          style: const TextStyle(
                             color: Colors.redAccent,
                             fontWeight: FontWeight.w600,
                           ),
@@ -221,7 +223,9 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                             ..hideCurrentSnackBar()
                             ..showSnackBar(
                               SnackBar(
-                                content: Text('La música se pausará en ${preset.label}'),
+                                content: Text(
+                                  '${AppStrings.t(lang, 'sleep_will_pause_in')} ${preset.label}',
+                                ),
                                 duration: const Duration(seconds: 2),
                               ),
                             );
@@ -231,16 +235,16 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                     if (hasSong)
                       ListTile(
                         leading: const Icon(Icons.music_note, color: Colors.white70, size: 20),
-                        title: const Text('Al terminar esta canción'),
+                        title: Text(AppStrings.t(lang, 'end_of_track_full')),
                         onTap: () {
                           sleepTimer.startEndOfTrack();
                           Navigator.pop(sheetCtx);
                           ScaffoldMessenger.of(context)
                             ..hideCurrentSnackBar()
                             ..showSnackBar(
-                              const SnackBar(
-                                content: Text('La música se pausará al terminar esta canción'),
-                                duration: Duration(seconds: 2),
+                              SnackBar(
+                                content: Text(AppStrings.t(lang, 'sleep_will_pause_end')),
+                                duration: const Duration(seconds: 2),
                               ),
                             );
                         },
@@ -248,12 +252,12 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                     ListTile(
                       leading: Icon(Icons.edit_outlined, color: accent, size: 20),
                       title: Text(
-                        'Tiempo personalizado...',
+                        AppStrings.t(lang, 'custom_time'),
                         style: TextStyle(color: accent, fontWeight: FontWeight.w600),
                       ),
                       onTap: () async {
                         Navigator.pop(sheetCtx);
-                        await _showCustomMinutesDialog(context, sleepTimer);
+                        await _showCustomMinutesDialog(context, sleepTimer, lang);
                       },
                     ),
                   ],
@@ -269,6 +273,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
   Future<void> _showCustomMinutesDialog(
     BuildContext context,
     SleepTimerService sleepTimer,
+    AppLanguage lang,
   ) async {
     final controller = TextEditingController();
     final accent = Theme.of(context).colorScheme.primary;
@@ -284,7 +289,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
       context: context,
       builder: (dialogCtx) => AlertDialog(
         backgroundColor: const Color(0xFF282828),
-        title: const Text('Temporizador personalizado'),
+        title: Text(AppStrings.t(lang, 'custom_timer_title')),
         content: SingleChildScrollView(
           child: TextField(
             controller: controller,
@@ -292,16 +297,19 @@ class MobileNowPlayingScreen extends ConsumerWidget {
             keyboardType: TextInputType.number,
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => submit(dialogCtx),
-            decoration: const InputDecoration(
-              hintText: 'Minutos (ej. 20)',
-              suffixText: 'min',
+            decoration: InputDecoration(
+              hintText: AppStrings.t(lang, 'minutes_hint'),
+              suffixText: AppStrings.t(lang, 'min_unit'),
             ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx),
-            child: const Text('Cancelar', style: TextStyle(color: Colors.grey)),
+            child: Text(
+              AppStrings.t(lang, 'cancel'),
+              style: const TextStyle(color: Colors.grey),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -309,7 +317,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
               foregroundColor: Colors.black,
             ),
             onPressed: () => submit(dialogCtx),
-            child: const Text('Activar'),
+            child: Text(AppStrings.t(lang, 'activate')),
           ),
         ],
       ),
@@ -321,7 +329,9 @@ class MobileNowPlayingScreen extends ConsumerWidget {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text('La música se pausará en $minutes minutos'),
+            content: Text(
+              '${AppStrings.t(lang, 'sleep_will_pause_in')} ${AppStrings.minutesLabel(lang, minutes)}',
+            ),
             duration: const Duration(seconds: 2),
           ),
         );
@@ -396,7 +406,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                           Row(
                             children: [
                               IconButton(
-                                tooltip: 'Minimizar',
+                                tooltip: AppStrings.t(lang, 'minimize'),
                                 icon: const Icon(
                                   Icons.keyboard_arrow_down_rounded,
                                   size: 32,
@@ -494,7 +504,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 MarqueeText(
-                                  text: song?.title ?? 'Sin canción',
+                                  text: song?.title ?? AppStrings.t(lang, 'no_song'),
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 22,
@@ -591,7 +601,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
                                       IconButton(
-                                        tooltip: 'Aleatorio',
+                                        tooltip: AppStrings.t(lang, 'shuffle'),
                                         icon: Icon(
                                           Icons.shuffle,
                                           size: 25,
@@ -602,7 +612,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         onPressed: () => audioService.toggleShuffle(),
                                       ),
                                       IconButton(
-                                        tooltip: 'Anterior',
+                                        tooltip: AppStrings.t(lang, 'previous'),
                                         icon: const Icon(
                                           Icons.skip_previous_rounded,
                                           size: 38,
@@ -621,8 +631,8 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         ),
                                         child: IconButton(
                                           tooltip: audioService.isPlaying
-                                              ? 'Pausar'
-                                              : 'Reproducir',
+                                              ? AppStrings.t(lang, 'pause')
+                                              : AppStrings.t(lang, 'play'),
                                           icon: Icon(
                                             audioService.isPlaying
                                                 ? Icons.pause_rounded
@@ -636,7 +646,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         ),
                                       ),
                                       IconButton(
-                                        tooltip: 'Siguiente',
+                                        tooltip: AppStrings.t(lang, 'next'),
                                         icon: const Icon(
                                           Icons.skip_next_rounded,
                                           size: 38,
@@ -648,10 +658,10 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                       ),
                                       IconButton(
                                         tooltip: audioService.loopMode == LoopMode.one
-                                            ? 'Repetir: Una'
+                                            ? AppStrings.t(lang, 'repeat_one')
                                             : audioService.loopMode == LoopMode.all
-                                                ? 'Repetir: Todas'
-                                                : 'Repetir: Desactivado',
+                                                ? AppStrings.t(lang, 'repeat_all')
+                                                : AppStrings.t(lang, 'repeat_off'),
                                         icon: Icon(
                                           audioService.loopMode == LoopMode.one
                                               ? Icons.repeat_one
@@ -674,7 +684,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
                                       _SecondaryActionButton(
-                                        tooltip: 'Letra de la canción',
+                                        tooltip: AppStrings.t(lang, 'song_lyrics_tooltip'),
                                         icon: isLyricsOpen
                                             ? Icons.lyrics
                                             : Icons.lyrics_outlined,
@@ -690,7 +700,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                               },
                                       ),
                                       _SecondaryActionButton(
-                                        tooltip: 'Retroceder 30 segundos',
+                                        tooltip: AppStrings.t(lang, 'rewind_30s'),
                                         icon: Icons.replay_30_rounded,
                                         color: Colors.white70,
                                         accent: accent,
@@ -705,7 +715,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                               },
                                       ),
                                       _SecondaryActionButton(
-                                        tooltip: 'Cola de reproducción',
+                                        tooltip: AppStrings.t(lang, 'play_queue'),
                                         icon: Icons.queue_music,
                                         color: audioService.priorityQueue.isNotEmpty
                                             ? accent
@@ -715,7 +725,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                         onPressed: () => showQueueView(context),
                                       ),
                                       _SecondaryActionButton(
-                                        tooltip: 'Avanzar 30 segundos',
+                                        tooltip: AppStrings.t(lang, 'forward_30s'),
                                         icon: Icons.forward_30_rounded,
                                         color: Colors.white70,
                                         accent: accent,
@@ -732,7 +742,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                               },
                                       ),
                                       _SecondaryActionButton(
-                                        tooltip: 'Temporizador',
+                                        tooltip: AppStrings.t(lang, 'sleep_timer_short'),
                                         icon: sleepTimer.isActive
                                             ? Icons.timer
                                             : Icons.timer_outlined,
@@ -744,6 +754,7 @@ class MobileNowPlayingScreen extends ConsumerWidget {
                                           context,
                                           sleepTimer,
                                           song != null,
+                                          lang,
                                         ),
                                       ),
                                     ],

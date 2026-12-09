@@ -25,12 +25,14 @@ final databaseProvider = Provider<AppDatabase>((ref) {
 
 final metadataServiceProvider = Provider<MetadataService>((ref) {
   final db = ref.watch(databaseProvider);
-  return MetadataService(db);
+  final settings = ref.watch(appSettingsProvider);
+  return MetadataService(db, settings);
 });
 
 final lyricsServiceProvider = Provider<LyricsService>((ref) {
   final db = ref.watch(databaseProvider);
-  return LyricsService(db);
+  final settings = ref.watch(appSettingsProvider);
+  return LyricsService(db, settings);
 });
 
 final onlineSearchServiceProvider = Provider<OnlineSearchService>((ref) {

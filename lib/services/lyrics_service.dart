@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../data/database.dart';
+import 'app_settings_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -59,12 +60,15 @@ class LyricsService {
   static final RegExp _lrcTimestampRegex = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
 
   final AppDatabase _db;
+  final AppSettingsService? _settings;
 
-  LyricsService(this._db);
+  LyricsService(this._db, [this._settings]);
 
   Future<LyricsData?> getLyrics(Song song, {bool forceRefresh = false}) async {
+    final isOfflineOnly = _settings?.offlineOnlyMode ?? false;
+
     // 1. Caché local en SQLite (funciona offline)
-    if (!forceRefresh) {
+    if (!forceRefresh || isOfflineOnly) {
       final cached = await _db.getLyricsForSong(song.id);
       if (cached != null) {
         return _fromDbRow(cached);
@@ -96,6 +100,11 @@ class LyricsService {
         plainLyrics: plain,
         source: 'local_lrc',
       );
+    }
+
+    // Si el modo solo offline está activo, no consultamos LRCLIB
+    if (isOfflineOnly) {
+      return null;
     }
 
     // 3. Consulta exacta a LRCLIB
@@ -235,7 +244,6 @@ class LyricsService {
       final candidates = decoded.whereType<JsonMap>().where((r) => !_isRecordEmpty(r)).toList();
       if (candidates.isEmpty) return null;
 
-      // Prioriza resultados con letra sincronizada y duración más parecida
       candidates.sort((a, b) {
         final aSynced = _hasSyncedInRecord(a) ? 0 : 1;
         final bSynced = _hasSyncedInRecord(b) ? 0 : 1;

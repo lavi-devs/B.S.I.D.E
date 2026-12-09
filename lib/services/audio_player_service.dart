@@ -19,7 +19,8 @@ class AudioPlayerService extends ChangeNotifier {
       MethodChannel('mi_musica/lyrics_notification');
   static Future<_MusicAudioHandler>? _androidHandlerFuture;
 
-  final AudioPlayer _player = AudioPlayer();
+  late final AndroidLoudnessEnhancer? _loudnessEnhancer;
+  late final AudioPlayer _player;
   final AppDatabase? _db;
   final AppSettingsService? _settings;
   final LyricsService? _lyricsService;
@@ -46,6 +47,13 @@ class AudioPlayerService extends ChangeNotifier {
   bool _isRestoring = true;
   int _loadToken = 0;
   ProcessingState _lastProcessingState = ProcessingState.idle;
+
+  // Estado de efectos y crossfade
+  bool? _appliedSkipSilence;
+  bool? _appliedNormalizeVolume;
+  int _fadeToken = 0;
+  bool _isFadingOut = false;
+  bool _isFadingIn = false;
 
   // Estado de la notificación personalizada de letras en Android
   bool _showNotificationLyrics = false;
@@ -80,6 +88,13 @@ class AudioPlayerService extends ChangeNotifier {
   List<Song> get upNextQueue => List.unmodifiable(_upNextContext);
   Stream<String> get errorStream => _errorController.stream;
 
+  double get _effectiveTargetVolume {
+    if (!Platform.isAndroid && (_settings?.normalizeVolume ?? false)) {
+      return (_currentVolume * 0.85).clamp(0.0, 1.0);
+    }
+    return _currentVolume;
+  }
+
   Song? get nextSong {
     if (_priorityQueue.isNotEmpty) return _priorityQueue.first;
     if (_upNextContext.isNotEmpty) return _upNextContext.first;
@@ -108,15 +123,27 @@ class AudioPlayerService extends ChangeNotifier {
 
   AudioPlayerService([this._db, this._settings, this._lyricsService]) {
     if (Platform.isAndroid) {
+      _loudnessEnhancer = AndroidLoudnessEnhancer();
+      _player = AudioPlayer(
+        handleInterruptions: true,
+        audioPipeline: AudioPipeline(
+          androidAudioEffects: [_loudnessEnhancer!],
+        ),
+      );
       _lyricsNotifChannel.setMethodCallHandler(_handleNativeLyricsAction);
+    } else {
+      _loudnessEnhancer = null;
+      _player = AudioPlayer();
     }
+
+    _settings?.addListener(_onSettingsChanged);
 
     _playerStateSub = _player.playerStateStream.listen((state) {
       final justCompleted = state.processingState == ProcessingState.completed &&
           _lastProcessingState != ProcessingState.completed;
       _lastProcessingState = state.processingState;
 
-      if (justCompleted && !_isLoadingTrack && !_currentTrackFailed) {
+      if (justCompleted && !_isLoadingTrack && !_currentTrackFailed && !_isFadingOut) {
         _handleTrackCompleted();
       }
       _syncNotificationState();
@@ -151,6 +178,22 @@ class AudioPlayerService extends ChangeNotifier {
           _lastPositionSaveTime = now;
           _scheduleSaveState();
         }
+
+        // Dispara el crossfade antes de que termine la pista
+        final crossfadeSec = _settings?.crossfadeSeconds ?? 0.0;
+        if (crossfadeSec > 0 &&
+            !_isFadingOut &&
+            !_isFadingIn &&
+            currentDuration.inMilliseconds > (crossfadeSec * 2000).round()) {
+          final remainingMs = currentDuration.inMilliseconds - pos.inMilliseconds;
+          final fadeMs = (crossfadeSec * 1000).round();
+          if (remainingMs > 180 && remainingMs <= fadeMs) {
+            final hasNext = _loopMode == LoopMode.one || nextSong != null;
+            if (hasNext) {
+              unawaited(_runCrossfadeOutAndAdvance(Duration(milliseconds: remainingMs)));
+            }
+          }
+        }
       }
       if (Platform.isAndroid && _showNotificationLyrics) {
         _updateNotificationLyricForPosition(pos);
@@ -161,7 +204,133 @@ class AudioPlayerService extends ChangeNotifier {
       _ensureAndroidMediaHandler();
     }
 
+    unawaited(_applyAudioSettings());
     unawaited(_restoreState());
+  }
+
+  void _onSettingsChanged() {
+    unawaited(_applyAudioSettings());
+  }
+
+  Future<void> _applyAudioSettings() async {
+    final settings = _settings;
+    if (settings == null) return;
+
+    final desiredSkip = settings.skipSilence;
+    if (_appliedSkipSilence != desiredSkip) {
+      _appliedSkipSilence = desiredSkip;
+      if (Platform.isAndroid) {
+        try {
+          await _player.setSkipSilenceEnabled(desiredSkip);
+        } catch (e) {
+          debugPrint('Error aplicando skipSilence: $e');
+        }
+      }
+    }
+
+    final desiredNorm = settings.normalizeVolume;
+    if (_appliedNormalizeVolume != desiredNorm) {
+      _appliedNormalizeVolume = desiredNorm;
+      if (Platform.isAndroid && _loudnessEnhancer != null) {
+        try {
+          await _loudnessEnhancer.setEnabled(desiredNorm);
+          if (desiredNorm) {
+            await _loudnessEnhancer.setTargetGain(0.3);
+          }
+        } catch (e) {
+          debugPrint('Error aplicando normalizeVolume en Android: $e');
+        }
+      } else if (!_isFadingOut && !_isFadingIn) {
+        try {
+          await _player.setVolume(_effectiveTargetVolume);
+        } catch (_) {}
+      }
+    }
+  }
+
+  void _cancelActiveFade({bool restoreVolume = false}) {
+    final wasFading = _isFadingOut || _isFadingIn;
+    _fadeToken++;
+    _isFadingOut = false;
+    _isFadingIn = false;
+    if (restoreVolume && wasFading) {
+      unawaited(_player.setVolume(_effectiveTargetVolume).catchError((_) {}));
+    }
+  }
+
+  Future<void> _runCrossfadeOutAndAdvance(Duration remaining) async {
+    if (_isFadingOut) return;
+    _isFadingOut = true;
+    _isFadingIn = false;
+    final token = ++_fadeToken;
+
+    final startVolume = _effectiveTargetVolume;
+    final totalMs = remaining.inMilliseconds.clamp(300, 12000);
+    const stepMs = 60;
+    final steps = max(1, totalMs ~/ stepMs);
+
+    for (int i = 1; i <= steps; i++) {
+      await Future.delayed(const Duration(milliseconds: stepMs));
+      if (token != _fadeToken || !_player.playing || _isLoadingTrack) {
+        if (token == _fadeToken) _isFadingOut = false;
+        return;
+      }
+      final fraction = 1.0 - (i / steps);
+      try {
+        await _player.setVolume((startVolume * fraction).clamp(0.0, 1.0));
+      } catch (_) {}
+    }
+
+    if (token != _fadeToken) return;
+    _isFadingOut = false;
+
+    if (_loopMode == LoopMode.one && _currentSong != null) {
+      _lastKnownPositionMs = 0;
+      _lastNotificationLyricIndex = -2;
+      await _player.seek(Duration.zero);
+      unawaited(_runFadeIn());
+    } else {
+      await skipToNext(fromAutoComplete: true, fadeIn: true);
+    }
+  }
+
+  Future<void> _runFadeIn() async {
+    final crossfadeSec = _settings?.crossfadeSeconds ?? 0.0;
+    if (crossfadeSec <= 0) {
+      try {
+        await _player.setVolume(_effectiveTargetVolume);
+      } catch (_) {}
+      return;
+    }
+
+    _isFadingIn = true;
+    _isFadingOut = false;
+    final token = ++_fadeToken;
+
+    final targetVolume = _effectiveTargetVolume;
+    final fadeInMs = (crossfadeSec * 500).round().clamp(400, 3000);
+    const stepMs = 50;
+    final steps = max(1, fadeInMs ~/ stepMs);
+
+    try {
+      await _player.setVolume(0.0);
+    } catch (_) {}
+
+    for (int i = 1; i <= steps; i++) {
+      await Future.delayed(const Duration(milliseconds: stepMs));
+      if (token != _fadeToken) return;
+      final fraction = i / steps;
+      try {
+        await _player.setVolume((targetVolume * fraction).clamp(0.0, 1.0));
+      } catch (_) {}
+    }
+
+    if (token == _fadeToken) {
+      _isFadingIn = false;
+      try {
+        await _player.setVolume(_effectiveTargetVolume);
+      } catch (_) {}
+    }
   }
 
   Future<dynamic> _handleNativeLyricsAction(MethodCall call) async {
@@ -497,6 +666,8 @@ class AudioPlayerService extends ChangeNotifier {
         _settings.removeListener(listener);
       }
 
+      await _applyAudioSettings();
+
       if (_settings != null && !_settings.rememberLastSession) {
         return;
       }
@@ -534,7 +705,7 @@ class AudioPlayerService extends ChangeNotifier {
       final savedVolume = (data['volume'] as num?)?.toDouble();
       if (savedVolume != null) {
         _currentVolume = savedVolume.clamp(0.0, 1.0);
-        await _player.setVolume(_currentVolume);
+        await _player.setVolume(_effectiveTargetVolume);
       }
 
       _isShuffle = data['isShuffle'] == true;
@@ -695,6 +866,7 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   Future<void> stopAndRelease() async {
+    _cancelActiveFade(restoreVolume: true);
     _loadToken++;
     _isLoadingTrack = false;
     _currentTrackFailed = false;
@@ -714,6 +886,7 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   Future<void> stopForAppExit() async {
+    _cancelActiveFade();
     if (_player.position.inMilliseconds > 0) {
       _lastKnownPositionMs = _player.position.inMilliseconds;
     }
@@ -756,6 +929,7 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
 
+    _cancelActiveFade(restoreVolume: true);
     _isRestoring = false;
     if (contextName != null && contextName.trim().isNotEmpty) {
       _currentContextName = contextName.trim();
@@ -809,7 +983,8 @@ class AudioPlayerService extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadAndPlayInternal(Song song) async {
+  Future<void> _loadAndPlayInternal(Song song, {bool fadeIn = false}) async {
+    _cancelActiveFade();
     final token = ++_loadToken;
     _isLoadingTrack = true;
     _currentTrackFailed = false;
@@ -871,6 +1046,9 @@ class AudioPlayerService extends ChangeNotifier {
         _androidHandler?.updateSong(song, durationOverride: loadedDuration);
       }
 
+      final shouldFadeIn = fadeIn && ((_settings?.crossfadeSeconds ?? 0.0) > 0);
+      await _player.setVolume(shouldFadeIn ? 0.0 : _effectiveTargetVolume);
+
       _lastProcessingState = _player.processingState;
       _isLoadingTrack = false;
 
@@ -879,6 +1057,10 @@ class AudioPlayerService extends ChangeNotifier {
           debugPrint('Error en play() para ${song.title}: $e');
         }),
       );
+
+      if (shouldFadeIn) {
+        unawaited(_runFadeIn());
+      }
     } catch (e) {
       debugPrint('Error reproduciendo ${song.title}: $e');
       _settings?.addLog('Reproductor', 'Error reproduciendo "${song.title}": $e');
@@ -955,6 +1137,7 @@ class AudioPlayerService extends ChangeNotifier {
 
   Future<void> playFromPriorityQueue(int index) async {
     if (index < 0 || index >= _priorityQueue.length) return;
+    _cancelActiveFade(restoreVolume: true);
     _isRestoring = false;
     if (_currentSong != null) {
       _pushHistory(_currentSong!);
@@ -965,6 +1148,7 @@ class AudioPlayerService extends ChangeNotifier {
 
   Future<void> playFromUpNext(int index) async {
     if (index < 0 || index >= _upNextContext.length) return;
+    _cancelActiveFade(restoreVolume: true);
     _isRestoring = false;
     if (_currentSong != null) {
       _pushHistory(_currentSong!);
@@ -983,6 +1167,7 @@ class AudioPlayerService extends ChangeNotifier {
       await playFromPriorityQueue(0);
       return;
     }
+    _cancelActiveFade(restoreVolume: true);
     if (Platform.isAndroid && _currentSong != null) {
       final handler = await _ensureAndroidMediaHandler();
       handler?.updateSong(_currentSong!, durationOverride: currentDuration);
@@ -998,6 +1183,7 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   Future<void> pause() async {
+    _cancelActiveFade(restoreVolume: true);
     if (_player.position.inMilliseconds > 0) {
       _lastKnownPositionMs = _player.position.inMilliseconds;
     }
@@ -1019,20 +1205,21 @@ class AudioPlayerService extends ChangeNotifier {
     }
   }
 
-  Future<void> skipToNext({bool fromAutoComplete = false}) async {
+  Future<void> skipToNext({bool fromAutoComplete = false, bool fadeIn = false}) async {
+    _cancelActiveFade(restoreVolume: !fadeIn);
     if (_currentSong != null) {
       _pushHistory(_currentSong!);
     }
 
     if (_priorityQueue.isNotEmpty) {
       final nextSong = _priorityQueue.removeAt(0);
-      await _loadAndPlayInternal(nextSong);
+      await _loadAndPlayInternal(nextSong, fadeIn: fadeIn);
       return;
     }
 
     if (_upNextContext.isNotEmpty) {
       final nextSong = _upNextContext.removeAt(0);
-      await _loadAndPlayInternal(nextSong);
+      await _loadAndPlayInternal(nextSong, fadeIn: fadeIn);
       return;
     }
 
@@ -1045,19 +1232,21 @@ class AudioPlayerService extends ChangeNotifier {
       }
       final nextSong = pool.removeAt(0);
       _upNextContext = pool;
-      await _loadAndPlayInternal(nextSong);
+      await _loadAndPlayInternal(nextSong, fadeIn: fadeIn);
       return;
     }
 
     _lastKnownPositionMs = 0;
     await _player.pause();
     await _player.seek(Duration.zero);
+    await _player.setVolume(_effectiveTargetVolume);
     _syncNotificationState();
     unawaited(saveStateNow());
     notifyListeners();
   }
 
   Future<void> skipToPrevious() async {
+    _cancelActiveFade(restoreVolume: true);
     if (!_currentTrackFailed && currentPosition.inSeconds > 3) {
       await seek(Duration.zero);
       return;
@@ -1112,6 +1301,7 @@ class AudioPlayerService extends ChangeNotifier {
 
   Future<void> seek(Duration position) async {
     if (_currentTrackFailed) return;
+    _cancelActiveFade(restoreVolume: true);
     _lastKnownPositionMs = max(0, position.inMilliseconds);
     await _player.seek(position);
     if (Platform.isAndroid && _showNotificationLyrics) {
@@ -1123,14 +1313,17 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   Future<void> setVolume(double volume) async {
+    _cancelActiveFade();
     _currentVolume = volume.clamp(0.0, 1.0);
-    await _player.setVolume(_currentVolume);
+    await _player.setVolume(_effectiveTargetVolume);
     _scheduleSaveState(delay: const Duration(milliseconds: 200));
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _settings?.removeListener(_onSettingsChanged);
+    _cancelActiveFade();
     if (Platform.isAndroid) {
       _lyricsNotifChannel.setMethodCallHandler(null);
       unawaited(_hideNativeLyricsNotification());
