@@ -514,7 +514,6 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Elimina un dispositivo localmente y, si notifyRemote es true, le avisa para que también nos elimine
   Future<void> removePairedDevice(
     String deviceId, {
     bool notifyRemote = true,
@@ -534,9 +533,7 @@ class SyncService extends ChangeNotifier {
                 headers: {'x-sync-token': target.authToken},
               )
               .timeout(const Duration(seconds: 3));
-        } catch (_) {
-          // Si está offline o inalcanzable, se auto-eliminará al reaparecer vía /api/auth-check
-        }
+        } catch (_) {}
       }
     }
 
@@ -632,19 +629,41 @@ class SyncService extends ChangeNotifier {
     final port = _httpPort;
     if (socket == null || port == null || _deviceId.isEmpty) return;
 
-    try {
-      final payload = utf8.encode(
-        jsonEncode({
-          'app': 'mi_musica_sync',
-          'v': 1,
-          'id': _deviceId,
-          'name': _deviceName,
-          'platform': currentPlatform,
-          'port': port,
-        }),
-      );
-      socket.send(payload, InternetAddress('255.255.255.255'), _discoveryUdpPort);
-    } catch (_) {}
+    final payload = utf8.encode(
+      jsonEncode({
+        'app': 'mi_musica_sync',
+        'v': 1,
+        'id': _deviceId,
+        'name': _deviceName,
+        'platform': currentPlatform,
+        'port': port,
+      }),
+    );
+
+    final targets = <String>{'255.255.255.255'};
+
+    // Broadcast directo de la subred local (ej. 192.168.1.255) para evitar interfaces virtuales en Windows
+    final ip = _localIp;
+    if (ip != null) {
+      final parts = ip.split('.');
+      if (parts.length == 4) {
+        targets.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+      }
+    }
+
+    // Unicast directo a dispositivos ya guardados (funciona incluso si el router filtra broadcasts)
+    for (final dev in _pairedDevices) {
+      final peerIp = dev.lastIp;
+      if (peerIp != null && peerIp.isNotEmpty && peerIp != _localIp) {
+        targets.add(peerIp);
+      }
+    }
+
+    for (final target in targets) {
+      try {
+        socket.send(payload, InternetAddress(target), _discoveryUdpPort);
+      } catch (_) {}
+    }
   }
 
   void _onUdpPacketReceived(Datagram datagram) {
@@ -675,7 +694,6 @@ class SyncService extends ChangeNotifier {
         notifyListeners();
       }
 
-      // Si es un dispositivo guardado, comprueba una vez por sesión si sigue vinculado en el otro extremo
       final saved = _findPairedDevice(peerId);
       if (saved != null && _verifiedPeerSessions.add(peerId)) {
         unawaited(_verifyPairedStatus(peer, saved));
@@ -701,7 +719,6 @@ class SyncService extends ChangeNotifier {
         }
       }
     } catch (_) {
-      // Si hay timeout o error de red, no borramos nada y permitimos reintentar luego
       _verifiedPeerSessions.remove(peer.deviceId);
     }
   }
@@ -1262,270 +1279,285 @@ class SyncService extends ChangeNotifier {
     JsonMap snapshot, {
     required SyncAudioMode audioMode,
   }) async {
-    int foldersAdded = 0;
-    int playlistsAdded = 0;
-    int songsAdded = 0;
-    int lyricsAdded = 0;
+    return _db.transaction(() async {
+      int foldersAdded = 0;
+      int playlistsAdded = 0;
+      int songsAdded = 0;
+      int lyricsAdded = 0;
 
-    final neededAudio = <String, String>{};
-    final neededCovers = <String, String>{};
+      final neededAudio = <String, String>{};
+      final neededCovers = <String, String>{};
 
-    // 1. Carpetas
-    final localFolders = await _db.getAllFoldersOnce();
-    final localFolderById = {for (final f in localFolders) f.id: f};
-    final localFolderByName = {for (final f in localFolders) f.name.trim().toLowerCase(): f};
-    final remoteFolderMap = <String, String>{};
+      // 1. Carpetas
+      final localFolders = await _db.getAllFoldersOnce();
+      final localFolderById = {for (final f in localFolders) f.id: f};
+      final localFolderByName = {for (final f in localFolders) f.name.trim().toLowerCase(): f};
+      final remoteFolderMap = <String, String>{};
 
-    final rawFolders = (snapshot['folders'] as List?) ?? const [];
-    for (final raw in rawFolders) {
-      if (raw is! JsonMap) continue;
-      final rId = (raw['id'] ?? '').toString();
-      final rName = (raw['name'] ?? '').toString().trim();
-      if (rId.isEmpty || rName.isEmpty) continue;
-      final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
+      final rawFolders = (snapshot['folders'] as List?) ?? const [];
+      for (final raw in rawFolders) {
+        if (raw is! JsonMap) continue;
+        final rId = (raw['id'] ?? '').toString();
+        final rName = (raw['name'] ?? '').toString().trim();
+        if (rId.isEmpty || rName.isEmpty) continue;
+        final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
 
-      final existing = localFolderById[rId] ?? localFolderByName[rName.toLowerCase()];
-      if (existing == null) {
-        await _db.createOrUpdateFolder(
-          PlaylistFoldersCompanion.insert(
-            id: rId,
-            name: rName,
-            updatedAt: Value(rUpdated),
-          ),
-        );
-        remoteFolderMap[rId] = rId;
-        foldersAdded++;
-      } else {
-        remoteFolderMap[rId] = existing.id;
-        if (rUpdated.isAfter(existing.updatedAt) && existing.name != rName) {
-          await _db.renameFolder(existing.id, rName);
-        }
-      }
-    }
-
-    // 2. Playlists
-    final localPlaylists = await _db.getAllPlaylistsOnce();
-    final localPlaylistById = {for (final pl in localPlaylists) pl.id: pl};
-    final remotePlaylistMap = <String, String>{};
-
-    final rawPlaylists = (snapshot['playlists'] as List?) ?? const [];
-    for (final raw in rawPlaylists) {
-      if (raw is! JsonMap) continue;
-      final rId = (raw['id'] ?? '').toString();
-      final rName = (raw['name'] ?? '').toString().trim();
-      if (rId.isEmpty || rName.isEmpty) continue;
-      final rSourceUrl = raw['sourceUrl']?.toString();
-      final rFolderId = raw['folderId']?.toString();
-      final mappedFolderId = rFolderId != null ? (remoteFolderMap[rFolderId] ?? rFolderId) : null;
-      final hasRemoteCover = raw['hasCustomCover'] == true;
-      final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
-
-      Playlist? existing = localPlaylistById[rId];
-      if (existing == null) {
-        for (final lp in localPlaylists) {
-          if (lp.name.trim().toLowerCase() == rName.toLowerCase() &&
-              (rSourceUrl == null || lp.sourceUrl == rSourceUrl)) {
-            existing = lp;
-            break;
+        final existing = localFolderById[rId] ?? localFolderByName[rName.toLowerCase()];
+        if (existing == null) {
+          await _db.createOrUpdateFolder(
+            PlaylistFoldersCompanion.insert(
+              id: rId,
+              name: rName,
+              updatedAt: Value(rUpdated),
+            ),
+          );
+          remoteFolderMap[rId] = rId;
+          foldersAdded++;
+        } else {
+          remoteFolderMap[rId] = existing.id;
+          if (rUpdated.isAfter(existing.updatedAt) && existing.name != rName) {
+            await _db.renameFolder(existing.id, rName);
           }
         }
       }
 
-      if (existing == null) {
-        await _db.createOrUpdatePlaylist(
-          PlaylistsCompanion.insert(
-            id: rId,
-            name: rName,
-            sourceUrl: Value(rSourceUrl),
-            folderId: Value(mappedFolderId),
-            updatedAt: Value(rUpdated),
-          ),
-        );
-        remotePlaylistMap[rId] = rId;
-        playlistsAdded++;
-        if (hasRemoteCover) {
-          neededCovers[rId] = rId;
-        }
-      } else {
-        remotePlaylistMap[rId] = existing.id;
-        if (rUpdated.isAfter(existing.updatedAt)) {
-          await _db.updatePlaylistDetails(playlistId: existing.id, name: rName);
-          if (mappedFolderId != null && existing.folderId == null) {
-            await _db.movePlaylistToFolder(existing.id, mappedFolderId);
+      // 2. Playlists
+      final localPlaylists = await _db.getAllPlaylistsOnce();
+      final localPlaylistById = {for (final pl in localPlaylists) pl.id: pl};
+      final localPlaylistsByName = <String, List<Playlist>>{};
+      for (final lp in localPlaylists) {
+        localPlaylistsByName.putIfAbsent(lp.name.trim().toLowerCase(), () => []).add(lp);
+      }
+      final remotePlaylistMap = <String, String>{};
+
+      final rawPlaylists = (snapshot['playlists'] as List?) ?? const [];
+      for (final raw in rawPlaylists) {
+        if (raw is! JsonMap) continue;
+        final rId = (raw['id'] ?? '').toString();
+        final rName = (raw['name'] ?? '').toString().trim();
+        if (rId.isEmpty || rName.isEmpty) continue;
+        final rSourceUrl = raw['sourceUrl']?.toString();
+        final rFolderId = raw['folderId']?.toString();
+        final mappedFolderId = rFolderId != null ? (remoteFolderMap[rFolderId] ?? rFolderId) : null;
+        final hasRemoteCover = raw['hasCustomCover'] == true;
+        final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
+
+        Playlist? existing = localPlaylistById[rId];
+        if (existing == null) {
+          final candidates = localPlaylistsByName[rName.toLowerCase()] ?? const <Playlist>[];
+          for (final lp in candidates) {
+            if (rSourceUrl == null || lp.sourceUrl == rSourceUrl) {
+              existing = lp;
+              break;
+            }
           }
         }
-        final hasLocalCover = existing.customCoverPath != null &&
-            existing.customCoverPath!.isNotEmpty &&
-            File(existing.customCoverPath!).existsSync();
-        if (hasRemoteCover && !hasLocalCover) {
-          neededCovers[rId] = existing.id;
-        }
-      }
-    }
 
-    // 3. Canciones
-    final localSongs = await _db.getAllSongsOnce();
-    final localSongById = {for (final s in localSongs) s.id: s};
-    final localSongByHash = {
-      for (final s in localSongs)
-        if (s.fileHash != null && s.fileHash!.isNotEmpty) s.fileHash!: s,
-    };
-    final remoteSongMap = <String, String>{};
-
-    final rawSongs = (snapshot['songs'] as List?) ?? const [];
-    for (final raw in rawSongs) {
-      if (raw is! JsonMap) continue;
-      final rId = (raw['id'] ?? '').toString();
-      final rTitle = (raw['title'] ?? '').toString().trim();
-      final rArtist = (raw['artist'] ?? '').toString().trim();
-      if (rId.isEmpty || rTitle.isEmpty) continue;
-
-      final rAlbum = (raw['album'] ?? 'Desconocido').toString();
-      final rDuration = (raw['durationSeconds'] as num?)?.toInt() ?? 0;
-      final rCoverUrl = raw['coverUrl']?.toString();
-      final rArtistImg = raw['artistImageUrl']?.toString();
-      final rHash = raw['fileHash']?.toString();
-      final hasRemoteAudio = raw['hasLocalAudio'] == true;
-      final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
-
-      Song? existing = localSongById[rId];
-      if (existing == null && rHash != null && rHash.isNotEmpty) {
-        existing = localSongByHash[rHash];
-      }
-      if (existing == null) {
-        for (final ls in localSongs) {
-          if (AppDatabase.tracksMatch(
-            titleA: rTitle,
-            artistA: rArtist,
-            albumA: rAlbum,
-            durationA: rDuration,
-            titleB: ls.title,
-            artistB: ls.artist,
-            albumB: ls.album,
-            durationB: ls.durationSeconds,
-            requireAlbumMatchIfKnown: true,
-          )) {
-            existing = ls;
-            break;
+        if (existing == null) {
+          await _db.createOrUpdatePlaylist(
+            PlaylistsCompanion.insert(
+              id: rId,
+              name: rName,
+              sourceUrl: Value(rSourceUrl),
+              folderId: Value(mappedFolderId),
+              updatedAt: Value(rUpdated),
+            ),
+          );
+          remotePlaylistMap[rId] = rId;
+          playlistsAdded++;
+          if (hasRemoteCover) {
+            neededCovers[rId] = rId;
+          }
+        } else {
+          remotePlaylistMap[rId] = existing.id;
+          if (rUpdated.isAfter(existing.updatedAt)) {
+            await _db.updatePlaylistDetails(playlistId: existing.id, name: rName);
+            if (mappedFolderId != null && existing.folderId == null) {
+              await _db.movePlaylistToFolder(existing.id, mappedFolderId);
+            }
+          }
+          final hasLocalCover = existing.customCoverPath != null &&
+              existing.customCoverPath!.isNotEmpty &&
+              File(existing.customCoverPath!).existsSync();
+          if (hasRemoteCover && !hasLocalCover) {
+            neededCovers[rId] = existing.id;
           }
         }
       }
 
-      if (existing == null) {
-        await _db.upsertSong(
-          SongsCompanion.insert(
-            id: rId,
-            title: rTitle,
-            artist: rArtist.isEmpty ? 'Desconocido' : rArtist,
-            album: Value(rAlbum),
-            durationSeconds: Value(rDuration),
-            coverUrl: Value(rCoverUrl),
-            artistImageUrl: Value(rArtistImg),
-            status: const Value('CLOUD_ONLY'),
-            updatedAt: Value(rUpdated),
-          ),
-        );
-        remoteSongMap[rId] = rId;
-        songsAdded++;
-        if (hasRemoteAudio && audioMode == SyncAudioMode.wifiFull) {
-          neededAudio[rId] = rId;
+      // 3. Canciones (pre-indexadas por título normalizado para evitar bucle O(N*M) lento en móvil)
+      final localSongs = await _db.getAllSongsOnce();
+      final localSongById = {for (final s in localSongs) s.id: s};
+      final localSongByHash = {
+        for (final s in localSongs)
+          if (s.fileHash != null && s.fileHash!.isNotEmpty) s.fileHash!: s,
+      };
+      final localSongsByNormTitle = <String, List<Song>>{};
+      for (final ls in localSongs) {
+        final norm = AppDatabase.normalizeMusicText(ls.title, isTitle: true);
+        if (norm.isNotEmpty) {
+          localSongsByNormTitle.putIfAbsent(norm, () => []).add(ls);
         }
-      } else {
-        remoteSongMap[rId] = existing.id;
-        final needsAlbum = !AppDatabase.isKnownAlbum(existing.album) &&
-            AppDatabase.isKnownAlbum(rAlbum);
-        final needsCover = (existing.coverUrl == null || existing.coverUrl!.isEmpty) &&
-            rCoverUrl != null &&
-            rCoverUrl.isNotEmpty;
-        final needsArtistImg =
-            (existing.artistImageUrl == null || existing.artistImageUrl!.isEmpty) &&
-                rArtistImg != null &&
-                rArtistImg.isNotEmpty;
+      }
+      final remoteSongMap = <String, String>{};
 
-        if (needsAlbum || needsCover || needsArtistImg) {
-          await _db.updateSongMetadata(
-            songId: existing.id,
-            album: needsAlbum ? rAlbum : null,
-            coverUrl: needsCover ? rCoverUrl : null,
-            artistImageUrl: needsArtistImg ? rArtistImg : null,
+      final rawSongs = (snapshot['songs'] as List?) ?? const [];
+      for (final raw in rawSongs) {
+        if (raw is! JsonMap) continue;
+        final rId = (raw['id'] ?? '').toString();
+        final rTitle = (raw['title'] ?? '').toString().trim();
+        final rArtist = (raw['artist'] ?? '').toString().trim();
+        if (rId.isEmpty || rTitle.isEmpty) continue;
+
+        final rAlbum = (raw['album'] ?? 'Desconocido').toString();
+        final rDuration = (raw['durationSeconds'] as num?)?.toInt() ?? 0;
+        final rCoverUrl = raw['coverUrl']?.toString();
+        final rArtistImg = raw['artistImageUrl']?.toString();
+        final rHash = raw['fileHash']?.toString();
+        final hasRemoteAudio = raw['hasLocalAudio'] == true;
+        final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
+
+        Song? existing = localSongById[rId];
+        if (existing == null && rHash != null && rHash.isNotEmpty) {
+          existing = localSongByHash[rHash];
+        }
+        if (existing == null) {
+          final normRemote = AppDatabase.normalizeMusicText(rTitle, isTitle: true);
+          final candidates = localSongsByNormTitle[normRemote] ?? const <Song>[];
+          for (final ls in candidates) {
+            if (AppDatabase.tracksMatch(
+              titleA: rTitle,
+              artistA: rArtist,
+              albumA: rAlbum,
+              durationA: rDuration,
+              titleB: ls.title,
+              artistB: ls.artist,
+              albumB: ls.album,
+              durationB: ls.durationSeconds,
+              requireAlbumMatchIfKnown: true,
+            )) {
+              existing = ls;
+              break;
+            }
+          }
+        }
+
+        if (existing == null) {
+          await _db.upsertSong(
+            SongsCompanion.insert(
+              id: rId,
+              title: rTitle,
+              artist: rArtist.isEmpty ? 'Desconocido' : rArtist,
+              album: Value(rAlbum),
+              durationSeconds: Value(rDuration),
+              coverUrl: Value(rCoverUrl),
+              artistImageUrl: Value(rArtistImg),
+              status: const Value('CLOUD_ONLY'),
+              updatedAt: Value(rUpdated),
+            ),
+          );
+          remoteSongMap[rId] = rId;
+          songsAdded++;
+          if (hasRemoteAudio && audioMode == SyncAudioMode.wifiFull) {
+            neededAudio[rId] = rId;
+          }
+        } else {
+          remoteSongMap[rId] = existing.id;
+          final needsAlbum = !AppDatabase.isKnownAlbum(existing.album) &&
+              AppDatabase.isKnownAlbum(rAlbum);
+          final needsCover = (existing.coverUrl == null || existing.coverUrl!.isEmpty) &&
+              rCoverUrl != null &&
+              rCoverUrl.isNotEmpty;
+          final needsArtistImg =
+              (existing.artistImageUrl == null || existing.artistImageUrl!.isEmpty) &&
+                  rArtistImg != null &&
+                  rArtistImg.isNotEmpty;
+
+          if (needsAlbum || needsCover || needsArtistImg) {
+            await _db.updateSongMetadata(
+              songId: existing.id,
+              album: needsAlbum ? rAlbum : null,
+              coverUrl: needsCover ? rCoverUrl : null,
+              artistImageUrl: needsArtistImg ? rArtistImg : null,
+            );
+          }
+
+          final hasLocalAudio = existing.status == 'LOCAL' &&
+              existing.localFilePath != null &&
+              File(existing.localFilePath!).existsSync();
+          if (!hasLocalAudio && hasRemoteAudio && audioMode == SyncAudioMode.wifiFull) {
+            neededAudio[rId] = existing.id;
+          }
+        }
+      }
+
+      // 4. Relaciones Playlist <-> Canción (aditivo sin borrar canciones locales)
+      final localRels = await _db.getAllPlaylistSongsOnce();
+      final existingRelKeys = localRels.map((r) => '${r.playlistId}|${r.songId}').toSet();
+      final maxPosByPlaylist = <String, int>{};
+      for (final r in localRels) {
+        final cur = maxPosByPlaylist[r.playlistId] ?? -1;
+        if (r.position > cur) maxPosByPlaylist[r.playlistId] = r.position;
+      }
+
+      final rawRels = (snapshot['playlistSongs'] as List?) ?? const [];
+      for (final raw in rawRels) {
+        if (raw is! JsonMap) continue;
+        final rPlId = (raw['playlistId'] ?? '').toString();
+        final rSongId = (raw['songId'] ?? '').toString();
+        final localPlId = remotePlaylistMap[rPlId];
+        final localSongId = remoteSongMap[rSongId];
+        if (localPlId == null || localSongId == null) continue;
+
+        final key = '$localPlId|$localSongId';
+        if (existingRelKeys.add(key)) {
+          final nextPos = (maxPosByPlaylist[localPlId] ?? -1) + 1;
+          maxPosByPlaylist[localPlId] = nextPos;
+          await _db.upsertPlaylistSongPosition(
+            playlistId: localPlId,
+            songId: localSongId,
+            position: nextPos,
           );
         }
+      }
 
-        final hasLocalAudio = existing.status == 'LOCAL' &&
-            existing.localFilePath != null &&
-            File(existing.localFilePath!).existsSync();
-        if (!hasLocalAudio && hasRemoteAudio && audioMode == SyncAudioMode.wifiFull) {
-          neededAudio[rId] = existing.id;
+      // 5. Letras
+      final localLyrics = await _db.getAllLyricsOnce();
+      final localLyricBySong = {for (final l in localLyrics) l.songId: l};
+      final rawLyrics = (snapshot['lyrics'] as List?) ?? const [];
+      for (final raw in rawLyrics) {
+        if (raw is! JsonMap) continue;
+        final rSongId = (raw['songId'] ?? '').toString();
+        final localSongId = remoteSongMap[rSongId];
+        if (localSongId == null) continue;
+
+        final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
+        final existing = localLyricBySong[localSongId];
+        if (existing == null || rUpdated.isAfter(existing.updatedAt)) {
+          await _db.saveLyrics(
+            SongLyricsCompanion.insert(
+              songId: localSongId,
+              syncedLyrics: Value(raw['syncedLyrics']?.toString()),
+              plainLyrics: Value(raw['plainLyrics']?.toString()),
+              isInstrumental: Value(raw['isInstrumental'] == true),
+              offsetMs: Value((raw['offsetMs'] as num?)?.toInt() ?? 0),
+              source: Value((raw['source'] ?? 'lrclib').toString()),
+              updatedAt: Value(rUpdated),
+            ),
+          );
+          if (existing == null) lyricsAdded++;
         }
       }
-    }
 
-    // 4. Relaciones Playlist <-> Canción (aditivo sin borrar canciones locales)
-    final localRels = await _db.getAllPlaylistSongsOnce();
-    final existingRelKeys = localRels.map((r) => '${r.playlistId}|${r.songId}').toSet();
-    final maxPosByPlaylist = <String, int>{};
-    for (final r in localRels) {
-      final cur = maxPosByPlaylist[r.playlistId] ?? -1;
-      if (r.position > cur) maxPosByPlaylist[r.playlistId] = r.position;
-    }
-
-    final rawRels = (snapshot['playlistSongs'] as List?) ?? const [];
-    for (final raw in rawRels) {
-      if (raw is! JsonMap) continue;
-      final rPlId = (raw['playlistId'] ?? '').toString();
-      final rSongId = (raw['songId'] ?? '').toString();
-      final localPlId = remotePlaylistMap[rPlId];
-      final localSongId = remoteSongMap[rSongId];
-      if (localPlId == null || localSongId == null) continue;
-
-      final key = '$localPlId|$localSongId';
-      if (existingRelKeys.add(key)) {
-        final nextPos = (maxPosByPlaylist[localPlId] ?? -1) + 1;
-        maxPosByPlaylist[localPlId] = nextPos;
-        await _db.upsertPlaylistSongPosition(
-          playlistId: localPlId,
-          songId: localSongId,
-          position: nextPos,
-        );
-      }
-    }
-
-    // 5. Letras
-    final localLyrics = await _db.getAllLyricsOnce();
-    final localLyricBySong = {for (final l in localLyrics) l.songId: l};
-    final rawLyrics = (snapshot['lyrics'] as List?) ?? const [];
-    for (final raw in rawLyrics) {
-      if (raw is! JsonMap) continue;
-      final rSongId = (raw['songId'] ?? '').toString();
-      final localSongId = remoteSongMap[rSongId];
-      if (localSongId == null) continue;
-
-      final rUpdated = DateTime.tryParse((raw['updatedAt'] ?? '').toString()) ?? DateTime.now();
-      final existing = localLyricBySong[localSongId];
-      if (existing == null || rUpdated.isAfter(existing.updatedAt)) {
-        await _db.saveLyrics(
-          SongLyricsCompanion.insert(
-            songId: localSongId,
-            syncedLyrics: Value(raw['syncedLyrics']?.toString()),
-            plainLyrics: Value(raw['plainLyrics']?.toString()),
-            isInstrumental: Value(raw['isInstrumental'] == true),
-            offsetMs: Value((raw['offsetMs'] as num?)?.toInt() ?? 0),
-            source: Value((raw['source'] ?? 'lrclib').toString()),
-            updatedAt: Value(rUpdated),
-          ),
-        );
-        if (existing == null) lyricsAdded++;
-      }
-    }
-
-    return _SnapshotMergeOutput(
-      foldersAdded: foldersAdded,
-      playlistsAdded: playlistsAdded,
-      songsAdded: songsAdded,
-      lyricsAdded: lyricsAdded,
-      neededAudioRemoteToLocal: neededAudio,
-      neededCoverRemoteToLocal: neededCovers,
-    );
+      return _SnapshotMergeOutput(
+        foldersAdded: foldersAdded,
+        playlistsAdded: playlistsAdded,
+        songsAdded: songsAdded,
+        lyricsAdded: lyricsAdded,
+        neededAudioRemoteToLocal: neededAudio,
+        neededCoverRemoteToLocal: neededCovers,
+      );
+    });
   }
 
   // ==================== MOTOR DE SINCRONIZACIÓN CLIENTE ====================
@@ -1614,7 +1646,7 @@ class SyncService extends ChangeNotifier {
 
         final snapResp = await http
             .get(Uri.http('$ip:$port', '/api/snapshot'), headers: headers)
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 90));
         if (snapResp.statusCode != 200) {
           throw Exception('Error descargando snapshot (${snapResp.statusCode})');
         }
@@ -1696,7 +1728,7 @@ class SyncService extends ChangeNotifier {
                 'snapshot': localSnap,
               }),
             )
-            .timeout(const Duration(seconds: 25));
+            .timeout(const Duration(seconds: 120));
 
         if (postResp.statusCode != 200) {
           throw Exception('Error enviando snapshot (${postResp.statusCode})');

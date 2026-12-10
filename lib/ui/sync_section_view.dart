@@ -385,8 +385,11 @@ class _SyncSectionViewState extends ConsumerState<SyncSectionView> {
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(color: const Color(0xFF2B2B2B)),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
                               children: [
                                 Text(
                                   AppStrings.t(lang, 'sync_local_address'),
