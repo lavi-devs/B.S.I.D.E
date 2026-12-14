@@ -59,6 +59,21 @@ jobs:
       - name: Compilar Windows EXE
         run: flutter build windows --release
 
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          if (Get-Command iscc -ErrorAction SilentlyContinue) {
+            iscc installer/mi_musica.iss
+          } else {
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/mi_musica.iss
+          }
+
+      - name: Upload Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiMusica-Windows-Installer
+          path: installer/Output/MiMusica_Setup.exe
+
       - name: Subir Windows EXE (.zip)
         uses: actions/upload-artifact@v4
         with:
