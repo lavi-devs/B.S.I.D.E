@@ -136,6 +136,7 @@ class AppStrings {
     AppLanguage.esEs: {
       // Navegación y barra superior
       'settings': 'Configuración',
+      'app_tagline': 'Beyond Streaming: Independent, Direct, Effortless',
       'settings_short': 'Ajustes',
       'settings_subtitle': 'Elige un apartado para ajustar la aplicación',
       'back': 'Volver',
@@ -467,7 +468,7 @@ class AppStrings {
           'Elige un dispositivo detectado en tu Wi-Fi, escanea su QR o escribe su IP. Después te pedirá el código de 6 dígitos.',
       'sync_found_wifi_upper': 'ENCONTRADOS EN TU WI-FI',
       'sync_searching_wifi':
-          'Buscando dispositivos con Mi Música abierto en este Wi-Fi...',
+          'Buscando dispositivos con B.S.I.D.E. abierto en este Wi-Fi...',
       'sync_scan_qr': 'Escanear código QR',
       'sync_enter_ip_manually': 'Introducir dirección IP manualmente',
       'sync_enter_ip_short': 'Introducir IP manualmente',
@@ -522,6 +523,7 @@ class AppStrings {
     AppLanguage.en: {
       // Navigation & title bar
       'settings': 'Settings',
+      'app_tagline': 'Beyond Streaming: Independent, Direct, Effortless',
       'settings_short': 'Settings',
       'settings_subtitle': 'Choose a section to configure the app',
       'back': 'Back',
@@ -852,7 +854,7 @@ class AppStrings {
           'Pick a device detected on your Wi-Fi, scan its QR code, or enter its IP. You will then be asked for the 6-digit code.',
       'sync_found_wifi_upper': 'FOUND ON YOUR WI-FI',
       'sync_searching_wifi':
-          'Searching for devices running Mi Música on this Wi-Fi...',
+          'Searching for devices running B.S.I.D.E. on this Wi-Fi...',
       'sync_scan_qr': 'Scan QR code',
       'sync_enter_ip_manually': 'Enter IP address manually',
       'sync_enter_ip_short': 'Enter IP manually',
@@ -907,6 +909,7 @@ class AppStrings {
     AppLanguage.de: {
       // Navigation & Titelleiste
       'settings': 'Einstellungen',
+      'app_tagline': 'Beyond Streaming: Independent, Direct, Effortless',
       'settings_short': 'Einstellungen',
       'settings_subtitle': 'Wähle einen Bereich zum Konfigurieren',
       'back': 'Zurück',
@@ -1239,7 +1242,7 @@ class AppStrings {
           'Wähle ein im WLAN erkanntes Gerät, scanne den QR-Code oder gib die IP ein. Danach wird der 6-stellige Code abgefragt.',
       'sync_found_wifi_upper': 'IN DEINEM WLAN GEFUNDEN',
       'sync_searching_wifi':
-          'Suche nach Geräten mit geöffnetem Mi Música in diesem WLAN...',
+          'Suche nach Geräten mit geöffnetem B.S.I.D.E. in diesem WLAN...',
       'sync_scan_qr': 'QR-Code scannen',
       'sync_enter_ip_manually': 'IP-Adresse manuell eingeben',
       'sync_enter_ip_short': 'IP manuell eingeben',

@@ -61,7 +61,7 @@ class MainActivity : AudioServiceActivity() {
         lyricsChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "showOrUpdate" -> {
-                    val songHeader = call.argument<String>("songHeader") ?: "Mi Música"
+                    val songHeader = call.argument<String>("songHeader") ?: "B.S.I.D.E."
                     val prevLine = call.argument<String>("prevLine") ?: ""
                     val currentLine = call.argument<String>("currentLine") ?: ""
                     val nextLine = call.argument<String>("nextLine") ?: ""

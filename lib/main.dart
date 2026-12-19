@@ -41,7 +41,7 @@ class MiMusicaApp extends ConsumerWidget {
         final accent = settings.accentColor;
 
         return MaterialApp(
-          title: 'Mi Música',
+          title: 'B.S.I.D.E.',
           debugShowCheckedModeBanner: false,
           theme: ThemeData.dark().copyWith(
             scaffoldBackgroundColor: const Color(0xFF121212),

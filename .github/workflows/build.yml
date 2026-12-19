@@ -71,8 +71,8 @@ jobs:
       - name: Upload Windows Installer
         uses: actions/upload-artifact@v4
         with:
-          name: MiMusica-Windows-Installer
-          path: installer/Output/MiMusica_Setup.exe
+          name: BSIDE-Windows-Installer
+          path: installer/Output/BSIDE_Setup.exe
 
       - name: Subir Windows EXE (.zip)
         uses: actions/upload-artifact@v4

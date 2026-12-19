@@ -2679,12 +2679,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               children: [
                 Icon(Icons.library_music, color: accent, size: 30),
                 const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Mi Música',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'B.S.I.D.E.',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        AppStrings.t(lang, 'app_tagline'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 9, color: Colors.grey[500]),
+                      ),
+                    ],
                   ),
                 ),
                 if (Platform.isAndroid)

@@ -1,6 +1,6 @@
-#define MyAppName "Mi Música"
+#define MyAppName "B.S.I.D.E."
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "Mi Música"
+#define MyAppPublisher "B.S.I.D.E."
 #define MyAppExeName "mi_musica_app.exe"
 
 [Setup]
@@ -9,7 +9,7 @@ AppId={{8F4C2A1E-9B3D-4E7A-A1C5-6D2E8F904B12}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-; Instala en %LOCALAPPDATA%\Programs\Mi Musica sin pedir permisos de administrador
+; Instala en %LOCALAPPDATA%\Programs\B.S.I.D.E. sin pedir permisos de administrador
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
@@ -23,7 +23,7 @@ CloseApplications=yes
 CloseApplicationsFilter=*.exe
 ; Salida del instalador
 OutputDir=Output
-OutputBaseFilename=MiMusica_Setup
+OutputBaseFilename=BSIDE_Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

@@ -24,7 +24,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:paddingEnd="8dp"
-            android:text="Mi Música"
+            android:text="B.S.I.D.E."
             android:textColor="#B3FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />

@@ -19,7 +19,7 @@
     <uses-permission android:name="android.permission.CAMERA"/>
 
     <application
-        android:label="Mi Música"
+        android:label="B.S.I.D.E."
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
