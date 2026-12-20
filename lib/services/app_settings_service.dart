@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'equalizer_model.dart';
 
 enum DownloadQuality { high, balanced, saver }
 enum QueueEndBehavior { stop, repeatAll }
@@ -45,6 +46,9 @@ class AppSettingsService extends ChangeNotifier {
   bool _normalizeVolume = false;
   bool _skipSilence = false;
   QueueEndBehavior _queueEndBehavior = QueueEndBehavior.stop;
+
+  EqualizerSettings _equalizer = EqualizerSettings.defaults;
+  EqDeviceProfile? _eqDeviceProfile;
 
   DownloadQuality _downloadQuality = DownloadQuality.high;
   int _maxConcurrentDownloads = Platform.isWindows ? 4 : 3;
@@ -104,6 +108,8 @@ class AppSettingsService extends ChangeNotifier {
   bool get normalizeVolume => _normalizeVolume;
   bool get skipSilence => _skipSilence;
   QueueEndBehavior get queueEndBehavior => _queueEndBehavior;
+  EqualizerSettings get equalizer => _equalizer;
+  EqDeviceProfile? get eqDeviceProfile => _eqDeviceProfile;
 
   DownloadQuality get downloadQuality => _downloadQuality;
   int get maxConcurrentDownloads => _maxConcurrentDownloads;
@@ -166,6 +172,44 @@ class AppSettingsService extends ChangeNotifier {
   Future<void> setNormalizeVolume(bool v) => _update(() => _normalizeVolume = v);
   Future<void> setSkipSilence(bool v) => _update(() => _skipSilence = v);
   Future<void> setQueueEndBehavior(QueueEndBehavior v) => _update(() => _queueEndBehavior = v);
+
+  Future<void> setEqEnabled(bool v) =>
+      _update(() => _equalizer = _equalizer.copyWith(enabled: v));
+
+  Future<void> setEqPreset(EqPreset v) =>
+      _update(() => _equalizer = _equalizer.copyWith(preset: v));
+
+  /// Vuelve al preset Plano y descarta la curva personalizada.
+  /// Conserva el estado activado/desactivado.
+  Future<void> resetEqualizer() => _update(
+        () => _equalizer = EqualizerSettings(enabled: _equalizer.enabled, preset: EqPreset.flat),
+      );
+
+  /// Rango de dB que ofrece la interfaz: el real del dispositivo si ya se
+  /// detectó, o ±[kEqDefaultRangeDb] mientras tanto.
+  double get eqMinDb => _eqDeviceProfile?.minDb ?? -kEqDefaultRangeDb;
+  double get eqMaxDb => _eqDeviceProfile?.maxDb ?? kEqDefaultRangeDb;
+
+  /// Cambia una de las 6 bandas visuales en memoria (para arrastrar) sin escribir
+  /// en disco, y pasa el preset a Personalizado. Funciona sin perfil de
+  /// dispositivo. Llama a [commitEqualizer] al soltar.
+  void previewEqBandGain(int index, double db) {
+    if (index < 0 || index >= kEqVisualHz.length) return;
+    final minDb = eqMinDb;
+    final maxDb = eqMaxDb;
+    final current = _equalizer.visualGains(minDb: minDb, maxDb: maxDb)[index];
+    if (snapEqDb(db, minDb, maxDb) == current) return;
+    _equalizer = _equalizer.withVisualBandEdited(index, db, minDb: minDb, maxDb: maxDb);
+    notifyListeners();
+  }
+
+  Future<void> commitEqualizer() => _saveToDisk();
+
+  /// Guarda el perfil de bandas del dispositivo. No hace nada si no ha cambiado.
+  Future<void> updateEqDeviceProfile(EqDeviceProfile profile) async {
+    if (_eqDeviceProfile == profile) return;
+    await _update(() => _eqDeviceProfile = profile);
+  }
 
   Future<void> setDownloadQuality(DownloadQuality v) => _update(() => _downloadQuality = v);
   Future<void> setMaxConcurrentDownloads(int v) =>
@@ -315,6 +359,8 @@ class AppSettingsService extends ChangeNotifier {
             decoded['queueEndBehavior']?.toString(),
             QueueEndBehavior.stop,
           );
+          _equalizer = EqualizerSettings.fromJson(decoded['equalizer']);
+          _eqDeviceProfile = EqDeviceProfile.fromJson(decoded['eqDeviceProfile']);
           _downloadQuality = _parseEnum(
             DownloadQuality.values,
             decoded['downloadQuality']?.toString(),
@@ -390,6 +436,8 @@ class AppSettingsService extends ChangeNotifier {
           'normalizeVolume': _normalizeVolume,
           'skipSilence': _skipSilence,
           'queueEndBehavior': _queueEndBehavior.name,
+          'equalizer': _equalizer.toJson(),
+          'eqDeviceProfile': _eqDeviceProfile?.toJson(),
           'downloadQuality': _downloadQuality.name,
           'maxConcurrentDownloads': _maxConcurrentDownloads,
           'wifiOnlyDownloads': _wifiOnlyDownloads,

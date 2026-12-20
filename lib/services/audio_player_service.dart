@@ -10,9 +10,22 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../data/database.dart';
 import 'app_settings_service.dart';
+import 'equalizer_model.dart';
 import 'lyrics_service.dart';
 
 enum PlaybackContextType { library, playlist, album, artist, search, recents, onlineDetail }
+
+/// Estado del ecualizador de un deck: efecto nativo, bandas reales y las
+/// ganancias ya enviadas a la plataforma (null = pendiente de aplicar).
+class _EqDeckState {
+  final AndroidEqualizer eq;
+  AndroidEqualizerParameters? params;
+  EqDeviceProfile? profile;
+  List<double?>? appliedGains;
+  bool appliedEnabled = false;
+
+  _EqDeckState(this.eq);
+}
 
 class AudioPlayerService extends ChangeNotifier {
   static const MethodChannel _lyricsNotifChannel =
@@ -21,6 +34,9 @@ class AudioPlayerService extends ChangeNotifier {
 
   late final AndroidLoudnessEnhancer? _loudnessA;
   late final AndroidLoudnessEnhancer? _loudnessB;
+  // Un ecualizador independiente por deck (no se puede compartir entre AudioPlayer).
+  final List<_EqDeckState> _eqDecks = [];
+  bool _disposed = false;
   late final AudioPlayer _playerA;
   late final AudioPlayer _playerB;
   late AudioPlayer _activePlayer;
@@ -130,14 +146,19 @@ class AudioPlayerService extends ChangeNotifier {
     if (Platform.isAndroid) {
       _loudnessA = AndroidLoudnessEnhancer();
       _loudnessB = AndroidLoudnessEnhancer();
+      final eqA = _EqDeckState(AndroidEqualizer());
+      final eqB = _EqDeckState(AndroidEqualizer());
+      _eqDecks.addAll([eqA, eqB]);
       _playerA = AudioPlayer(
         handleInterruptions: true,
-        audioPipeline: AudioPipeline(androidAudioEffects: [_loudnessA!]),
+        audioPipeline: AudioPipeline(androidAudioEffects: [_loudnessA!, eqA.eq]),
       );
       _playerB = AudioPlayer(
         handleInterruptions: true,
-        audioPipeline: AudioPipeline(androidAudioEffects: [_loudnessB!]),
+        audioPipeline: AudioPipeline(androidAudioEffects: [_loudnessB!, eqB.eq]),
       );
+      _hookEqualizer(eqA);
+      _hookEqualizer(eqB);
       _lyricsNotifChannel.setMethodCallHandler(_handleNativeLyricsAction);
     } else {
       _loudnessA = null;
@@ -248,9 +269,86 @@ class AudioPlayerService extends ChangeNotifier {
     unawaited(_applyAudioSettings());
   }
 
+  /// Espera (sin bloquear) a que el ecualizador del deck conozca sus bandas, que
+  /// solo ocurre cuando el reproductor se activa en la plataforma.
+  void _hookEqualizer(_EqDeckState deck) {
+    deck.eq.parameters.then((params) {
+      if (_disposed) return;
+      final profile = EqDeviceProfile.tryCreate(
+        centerHz: [for (final b in params.bands) b.centerFrequency],
+        minDb: params.minDecibels,
+        maxDb: params.maxDecibels,
+      );
+      if (profile == null || profile.bandCount != params.bands.length) {
+        debugPrint('Ecualizador: parámetros de dispositivo no válidos.');
+        return;
+      }
+      deck.params = params;
+      // Un perfil nuevo invalida las ganancias aplicadas para no saltarse bandas.
+      if (deck.profile != profile) {
+        deck.profile = profile;
+        deck.appliedGains = List<double?>.filled(profile.bandCount, null);
+      }
+      final settings = _settings;
+      if (settings != null) {
+        unawaited(
+          settings.updateEqDeviceProfile(profile).catchError((Object e) {
+            debugPrint('Error guardando perfil del ecualizador: $e');
+          }),
+        );
+      }
+      unawaited(_applyAudioSettings());
+    }).catchError((Object e) {
+      debugPrint('Error obteniendo parámetros del ecualizador: $e');
+    });
+  }
+
+  Future<void> _applyEqualizer(AppSettingsService settings) async {
+    if (_eqDecks.isEmpty) return;
+    final eqSettings = settings.equalizer;
+
+    for (final deck in _eqDecks) {
+      if (_disposed) return;
+
+      if (eqSettings.enabled) {
+        // Primero las ganancias y después el interruptor, para no oír la curva anterior.
+        final profile = deck.profile;
+        final params = deck.params;
+        if (profile != null && params != null) {
+          final target = eqSettings.gainsFor(profile);
+          final applied = deck.appliedGains ?? List<double?>.filled(target.length, null);
+          deck.appliedGains = applied;
+          for (var i = 0; i < target.length && i < params.bands.length; i++) {
+            if (_disposed) return;
+            if (applied[i] == target[i]) continue;
+            try {
+              await params.bands[i].setGain(target[i]);
+              applied[i] = target[i];
+            } catch (e) {
+              debugPrint('Error aplicando banda $i del ecualizador: $e');
+            }
+          }
+        }
+      }
+
+      if (deck.appliedEnabled != eqSettings.enabled) {
+        try {
+          await deck.eq.setEnabled(eqSettings.enabled);
+          deck.appliedEnabled = eqSettings.enabled;
+        } catch (e) {
+          debugPrint('Error cambiando estado del ecualizador: $e');
+        }
+      }
+    }
+  }
+
   Future<void> _applyAudioSettings() async {
+    if (_disposed) return;
     final settings = _settings;
     if (settings == null) return;
+
+    await _applyEqualizer(settings);
+    if (_disposed) return;
 
     final desiredSkip = settings.skipSilence;
     if (_appliedSkipSilence != desiredSkip) {
@@ -1408,6 +1506,7 @@ class AudioPlayerService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _settings?.removeListener(_onSettingsChanged);
     _cancelActiveCrossfade();
     if (Platform.isAndroid) {

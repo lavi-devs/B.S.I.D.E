@@ -10,6 +10,7 @@ import '../data/database.dart';
 import '../services/app_localizations.dart';
 import '../services/app_settings_service.dart';
 import '../state/providers.dart';
+import 'equalizer_card.dart';
 import 'sync_section_view.dart';
 
 enum SettingsSection {
@@ -681,6 +682,44 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  /// Ecualizador: controles en Android, aviso honesto en Windows y nada en
+  /// otras plataformas. Si devuelve elementos, termina con un divisor.
+  List<Widget> _buildEqualizerTiles(AppSettingsService settings, Color accent, Widget div) {
+    final lang = settings.language;
+
+    if (Platform.isWindows) {
+      return [
+        ListTile(
+          leading: const Icon(Icons.info_outline, color: Colors.grey),
+          title: Text(AppStrings.t(lang, 'eq_title')),
+          subtitle: Text(
+            AppStrings.t(lang, 'eq_unavailable_windows'),
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+        ),
+        div,
+      ];
+    }
+    if (!Platform.isAndroid) return const [];
+
+    return [
+      SwitchListTile(
+        title: Text(AppStrings.t(lang, 'eq_title')),
+        subtitle: Text(
+          AppStrings.t(lang, 'eq_sub'),
+          style: const TextStyle(color: Colors.grey, fontSize: 12),
+        ),
+        value: settings.equalizer.enabled,
+        onChanged: settings.setEqEnabled,
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+        child: EqualizerCard(settings: settings, accent: accent),
+      ),
+      div,
+    ];
+  }
+
   Widget _buildOptionGroup(List<Widget> children) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -901,17 +940,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               value: settings.normalizeVolume,
               onChanged: settings.setNormalizeVolume,
             ),
-            div,
-            SwitchListTile(
-              title: Text(AppStrings.t(lang, 'skip_silence')),
-              subtitle: Text(
-                AppStrings.t(lang, 'skip_silence_sub'),
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
+            if (Platform.isAndroid) ...[
+              div,
+              SwitchListTile(
+                title: Text(AppStrings.t(lang, 'skip_silence')),
+                subtitle: Text(
+                  AppStrings.t(lang, 'skip_silence_sub'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+                value: settings.skipSilence,
+                onChanged: settings.setSkipSilence,
               ),
-              value: settings.skipSilence,
-              onChanged: settings.setSkipSilence,
-            ),
+            ],
             div,
+            ..._buildEqualizerTiles(settings, accent, div),
             ListTile(
               title: Text(AppStrings.t(lang, 'queue_end')),
               subtitle: Text(
