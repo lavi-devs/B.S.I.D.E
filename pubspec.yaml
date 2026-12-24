@@ -1,10 +1,11 @@
 name: mi_musica_app
-description: "A new Flutter project."
+description: "B.S.I.D.E. (Beyond Streaming: Independent, Direct, Effortless): private, offline-first music player and library manager for Windows and Android with direct LAN sync."
 publish_to: 'none'
 version: 1.0.0+1
 
 environment:
   sdk: ^3.14.0
+  flutter: 3.50.0
 
 dependencies:
   flutter:
@@ -12,7 +13,6 @@ dependencies:
   material_ui: ^1.1.0
   cupertino_icons: ^1.0.8
   drift: ^2.35.4
-  sqlite3_flutter_libs: ^0.6.0+eol
   path_provider: ^2.1.6
   path: ^1.9.1
   flutter_riverpod: ^3.5.0
@@ -29,7 +29,7 @@ dependencies:
   audio_service: ^0.18.19
   window_manager: 0.4.3
   qr_flutter: ^4.1.0
-  mobile_scanner: ^7.0.0
+  flutter_zxing: ^4.2.0
   archive: ^4.0.0
 
 dev_dependencies:

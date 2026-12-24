@@ -931,15 +931,24 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ],
             div,
-            SwitchListTile(
-              title: Text(AppStrings.t(lang, 'normalize_vol')),
-              subtitle: Text(
-                AppStrings.t(lang, 'normalize_vol_sub'),
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
+            if (Platform.isAndroid)
+              SwitchListTile(
+                title: Text(AppStrings.t(lang, 'normalize_vol')),
+                subtitle: Text(
+                  AppStrings.t(lang, 'normalize_vol_sub'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+                value: settings.normalizeVolume,
+                onChanged: settings.setNormalizeVolume,
+              )
+            else
+              ListTile(
+                title: Text(AppStrings.t(lang, 'normalize_vol')),
+                subtitle: Text(
+                  AppStrings.t(lang, 'normalize_unavailable_windows'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                ),
               ),
-              value: settings.normalizeVolume,
-              onChanged: settings.setNormalizeVolume,
-            ),
             if (Platform.isAndroid) ...[
               div,
               SwitchListTile(
@@ -1107,6 +1116,18 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 ],
               ),
             ),
+            if (Platform.isAndroid) ...[
+              div,
+              SwitchListTile(
+                title: Text(AppStrings.t(lang, 'ytdlp_auto_update')),
+                subtitle: Text(
+                  AppStrings.t(lang, 'ytdlp_auto_update_sub'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+                value: settings.ytDlpAutoUpdate,
+                onChanged: settings.setYtDlpAutoUpdate,
+              ),
+            ],
             div,
             ListTile(
               title: Text(AppStrings.t(lang, 'update_ytdlp')),

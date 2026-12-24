@@ -1,0 +1,6 @@
+First public release.
+• Local and hybrid music library, offline-first.
+• Crossfade, synced lyrics, playlists and queue.
+• Equalizer and volume boost on Android.
+• Direct sync with the Windows version over your local network, with PIN or QR pairing.
+• Offline-only mode.

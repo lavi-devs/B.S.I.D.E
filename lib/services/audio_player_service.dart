@@ -32,6 +32,10 @@ class AudioPlayerService extends ChangeNotifier {
       MethodChannel('mi_musica/lyrics_notification');
   static Future<_MusicAudioHandler>? _androidHandlerFuture;
 
+  /// Ganancia en decibelios del LoudnessEnhancer de Android cuando "Normalizar
+  /// volumen" está activo (just_audio recibe dB, no un factor lineal).
+  static const double _loudnessBoostDb = 5.0;
+
   late final AndroidLoudnessEnhancer? _loudnessA;
   late final AndroidLoudnessEnhancer? _loudnessB;
   // Un ecualizador independiente por deck (no se puede compartir entre AudioPlayer).
@@ -109,12 +113,7 @@ class AudioPlayerService extends ChangeNotifier {
   List<Song> get upNextQueue => List.unmodifiable(_upNextContext);
   Stream<String> get errorStream => _errorController.stream;
 
-  double get _effectiveTargetVolume {
-    if (!Platform.isAndroid && (_settings?.normalizeVolume ?? false)) {
-      return (_currentVolume * 0.85).clamp(0.0, 1.0);
-    }
-    return _currentVolume;
-  }
+  double get _effectiveTargetVolume => _currentVolume;
 
   Song? get nextSong {
     if (_priorityQueue.isNotEmpty) return _priorityQueue.first;
@@ -373,7 +372,7 @@ class AudioPlayerService extends ChangeNotifier {
           try {
             await enhancer.setEnabled(desiredNorm);
             if (desiredNorm) {
-              await enhancer.setTargetGain(0.3);
+              await enhancer.setTargetGain(_loudnessBoostDb);
             }
           } catch (e) {
             debugPrint('Error aplicando normalizeVolume en Android: $e');
@@ -1014,7 +1013,7 @@ class AudioPlayerService extends ChangeNotifier {
       _androidHandlerFuture ??= AudioService.init(
         builder: () => _MusicAudioHandler(this),
         config: const AudioServiceConfig(
-          androidNotificationChannelId: 'com.mimusica.app.channel.audio',
+          androidNotificationChannelId: 'io.github.lavidevs.bside.channel.audio',
           androidNotificationChannelName: 'Reproducción de música',
           androidNotificationOngoing: false,
           androidStopForegroundOnPause: true,

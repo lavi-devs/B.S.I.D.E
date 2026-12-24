@@ -15,8 +15,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
-    <!-- Permisos de cámara -->
+    <!-- Cámara: solo para escanear el QR de emparejamiento (flutter_zxing) -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- La cámara es opcional: sin ella se empareja con PIN o IP manual -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false"
+        tools:replace="android:required"/>
+
+    <!-- Permisos que añade el plugin de cámara y B.S.I.D.E. no usa -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
 
     <application
         android:label="B.S.I.D.E."

@@ -55,6 +55,14 @@ class AppSettingsService extends ChangeNotifier {
   bool _wifiOnlyDownloads = false;
   String? _customDownloadPath;
 
+  /// Valor por defecto del ajuste de actualización automática de yt-dlp (Android).
+  /// Las builds para F-Droid lo desactivan con
+  /// `--dart-define=BSIDE_YTDLP_AUTO_UPDATE=false`.
+  static const bool defaultYtDlpAutoUpdate =
+      bool.fromEnvironment('BSIDE_YTDLP_AUTO_UPDATE', defaultValue: true);
+
+  bool _ytDlpAutoUpdate = defaultYtDlpAutoUpdate;
+
   bool _autoEnrichMetadata = true;
   bool _autoFetchLyrics = true;
   double _lyricsFontSize = 20.0;
@@ -116,6 +124,7 @@ class AppSettingsService extends ChangeNotifier {
   bool get wifiOnlyDownloads => _wifiOnlyDownloads;
   String? get customDownloadPath => _customDownloadPath;
 
+  bool get ytDlpAutoUpdate => _ytDlpAutoUpdate;
   bool get autoEnrichMetadata => _autoEnrichMetadata;
   bool get autoFetchLyrics => _autoFetchLyrics;
   double get lyricsFontSize => _lyricsFontSize;
@@ -220,6 +229,7 @@ class AppSettingsService extends ChangeNotifier {
         _customDownloadPath = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
       });
 
+  Future<void> setYtDlpAutoUpdate(bool v) => _update(() => _ytDlpAutoUpdate = v);
   Future<void> setAutoEnrichMetadata(bool v) => _update(() => _autoEnrichMetadata = v);
   Future<void> setAutoFetchLyrics(bool v) => _update(() => _autoFetchLyrics = v);
   Future<void> setLyricsFontSize(double v) =>
@@ -373,6 +383,7 @@ class AppSettingsService extends ChangeNotifier {
           final savedPath = decoded['customDownloadPath']?.toString().trim();
           _customDownloadPath = (savedPath == null || savedPath.isEmpty) ? null : savedPath;
 
+          _ytDlpAutoUpdate = decoded['ytDlpAutoUpdate'] as bool? ?? defaultYtDlpAutoUpdate;
           _autoEnrichMetadata = decoded['autoEnrichMetadata'] as bool? ?? true;
           _autoFetchLyrics = decoded['autoFetchLyrics'] as bool? ?? true;
           _lyricsFontSize =
@@ -442,6 +453,7 @@ class AppSettingsService extends ChangeNotifier {
           'maxConcurrentDownloads': _maxConcurrentDownloads,
           'wifiOnlyDownloads': _wifiOnlyDownloads,
           'customDownloadPath': _customDownloadPath,
+          'ytDlpAutoUpdate': _ytDlpAutoUpdate,
           'autoEnrichMetadata': _autoEnrichMetadata,
           'autoFetchLyrics': _autoFetchLyrics,
           'lyricsFontSize': _lyricsFontSize,

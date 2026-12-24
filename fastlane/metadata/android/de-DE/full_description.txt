@@ -1,0 +1,25 @@
+B.S.I.D.E. (Beyond Streaming: Independent, Direct, Effortless) ist ein privater Musikplayer und Bibliotheksmanager. Deine Bibliothek bleibt auf deinen Geräten, in einer lokalen Datenbank. Keine Konten, keine Cloud.
+
+<b>Deine Bibliothek</b>
+• Importiere Musikordner (MP3, FLAC, M4A, WAV, OGG, Opus) und lies ihre Tags.
+• Hybride Bibliothek: füge Einträge aus von yt-dlp unterstützten Quellen hinzu und halte sie offline verfügbar.
+• Playlists, Ordner, Warteschlange und Einschlaf-Timer.
+• Überblendung zwischen Titeln, von 0 bis 12 Sekunden.
+• Synchronisierte Songtexte, von LRCLIB oder aus einer .lrc-Datei neben der Audiodatei.
+• Equalizer und Lautstärkeanhebung (Android).
+
+<b>Direkte Synchronisierung zwischen PC und Handy</b>
+• Synchronisiere deine Bibliothek über das lokale Netzwerk mit der Windows-Version von B.S.I.D.E. Es ist kein Server von uns beteiligt.
+• Koppeln mit einer 6-stelligen PIN oder per QR-Code. Der QR-Scanner ist quelloffen und nutzt keine Google-Dienste.
+
+<b>Privat von Grund auf</b>
+• Keine Konten, keine Werbung, keine Analyse.
+• Der Nur-Offline-Modus schaltet alle Online-Abfragen ab: Suche, Metadaten, Cover und Songtexte.
+
+<b>Online-Dienste</b>
+Bei ausgeschaltetem Nur-Offline-Modus kann die App Dienste von Drittanbietern kontaktieren, um zu suchen, Metadaten und Cover zu laden, Songtexte (LRCLIB) abzurufen und mit von yt-dlp unterstützten Quellen zu arbeiten. Die yt-dlp-Engine kann in den Einstellungen aktualisiert werden.
+
+<b>Deine Verantwortung</b>
+Du bist dafür verantwortlich, die Rechte an den Inhalten zu besitzen, die du mit dieser App hinzufügst, herunterlädst oder synchronisierst.
+
+Freie Software, GPL-3.0-or-later. Quellcode: https://github.com/lavi-devs/B.S.I.D.E

@@ -1,0 +1,6 @@
+Primera versión pública.
+• Biblioteca de música local e híbrida, sin conexión por defecto.
+• Crossfade, letras sincronizadas, playlists y cola.
+• Ecualizador y realce de volumen en Android.
+• Sincronización directa con la versión de Windows por la red local, con emparejamiento por PIN o QR.
+• Modo solo offline.

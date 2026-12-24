@@ -55,7 +55,7 @@ class LyricsData {
 class LyricsService {
   static const Duration _timeout = Duration(seconds: 9);
   static const Map<String, String> _headers = {
-    'User-Agent': 'MiMusicaApp/1.0 (https://github.com/mimusica)',
+    'User-Agent': 'BSIDE/1.0 (https://github.com/lavi-devs/B.S.I.D.E)',
   };
   static final RegExp _lrcTimestampRegex = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
 

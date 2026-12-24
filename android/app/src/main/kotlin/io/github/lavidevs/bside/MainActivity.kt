@@ -1,4 +1,4 @@
-package com.example.mi_musica_app
+package io.github.lavidevs.bside
 
 import android.os.Handler
 import android.os.Looper

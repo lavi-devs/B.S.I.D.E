@@ -49,3 +49,6 @@ app.*.map.json
 
 # Kiro local configuration
 .kiro/
+
+# Inno Setup output (BSIDE_Setup.exe)
+/installer/Output/

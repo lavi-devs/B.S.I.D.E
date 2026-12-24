@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../data/database.dart';
+import 'app_localizations.dart';
 import 'app_settings_service.dart';
 import 'lyrics_service.dart';
 
@@ -367,7 +368,13 @@ class DownloaderService extends ChangeNotifier {
         return false;
       }
 
-      if (_androidUpdateFuture == null) {
+      if (!_settings.ytDlpAutoUpdate) {
+        // Sin actualización automática: no hay petición de red extra, solo un aviso.
+        _settings.addLog(
+          'yt-dlp',
+          AppStrings.t(_settings.language, 'ytdlp_download_failed_hint'),
+        );
+      } else if (_androidUpdateFuture == null) {
         debugPrint('Actualizando yt-dlp nativo en Android...');
         await _ensureAndroidYtDlpUpdatedOnce();
         if (_cancelledSongIds.contains(songId) || _cancelBatchRequested) {

@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:flutter_zxing/scanner.dart'
+    show BarcodeCapture, BarcodeFormat, BarcodeScanner, ScannerController;
 import 'package:qr_flutter/qr_flutter.dart';
 import '../services/app_localizations.dart';
 import '../services/app_settings_service.dart';
@@ -1478,6 +1479,26 @@ class _SyncSectionViewState extends ConsumerState<SyncSectionView> {
                 ],
               ),
             ),
+            if (Platform.isWindows)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14, left: 4, right: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 1),
+                      child: Icon(Icons.info_outline, size: 14, color: Colors.grey),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        AppStrings.t(lang, 'sync_windows_private_network_hint'),
+                        style: const TextStyle(color: Colors.grey, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             _buildSectionHeader(
               AppStrings.syncSavedDevicesHeader(lang, sync.pairedDevices.length),
             ),
@@ -1576,7 +1597,8 @@ class _QrScannerScreen extends StatefulWidget {
 }
 
 class _QrScannerScreenState extends State<_QrScannerScreen> {
-  final MobileScannerController _controller = MobileScannerController();
+  final ScannerController _controller =
+      ScannerController(formats: {BarcodeFormat.qrCode});
   bool _handled = false;
 
   @override
@@ -1588,8 +1610,8 @@ class _QrScannerScreenState extends State<_QrScannerScreen> {
   void _onDetect(BarcodeCapture capture) {
     if (_handled) return;
     for (final barcode in capture.barcodes) {
-      final raw = barcode.rawValue;
-      if (raw == null || raw.isEmpty) continue;
+      final raw = barcode.text;
+      if (raw.isEmpty) continue;
       final info = PairingInfo.tryParseQr(raw);
       if (info != null) {
         _handled = true;
@@ -1611,19 +1633,9 @@ class _QrScannerScreenState extends State<_QrScannerScreen> {
       ),
       body: Stack(
         children: [
-          MobileScanner(
+          BarcodeScanner(
             controller: _controller,
             onDetect: _onDetect,
-          ),
-          Center(
-            child: Container(
-              width: 240,
-              height: 240,
-              decoration: BoxDecoration(
-                border: Border.all(color: widget.accent, width: 3),
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
           ),
           Positioned(
             left: 20,

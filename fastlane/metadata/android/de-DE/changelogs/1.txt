@@ -1,0 +1,6 @@
+Erste öffentliche Version.
+• Lokale und hybride Musikbibliothek, standardmäßig offline.
+• Überblendung, synchronisierte Songtexte, Playlists und Warteschlange.
+• Equalizer und Lautstärkeanhebung unter Android.
+• Direkte Synchronisierung mit der Windows-Version über das lokale Netzwerk, Kopplung per PIN oder QR.
+• Nur-Offline-Modus.

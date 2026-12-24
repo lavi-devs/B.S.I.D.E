@@ -1,0 +1,25 @@
+B.S.I.D.E. (Beyond Streaming: Independent, Direct, Effortless) is a private music player and library manager. Your library stays on your devices, in a local database. There are no accounts and no cloud.
+
+<b>Your library</b>
+• Import music folders (MP3, FLAC, M4A, WAV, OGG, Opus) and read their tags.
+• Hybrid library: add items from sources supported by yt-dlp and keep them available offline.
+• Playlists, folders, a queue and a sleep timer.
+• Crossfade between tracks, from 0 to 12 seconds.
+• Synced lyrics, from LRCLIB or from a .lrc file next to the audio.
+• Equalizer and volume boost (Android).
+
+<b>Direct sync between your PC and your phone</b>
+• Sync your library over your local network with the Windows version of B.S.I.D.E. No server of ours is involved.
+• Pair with a 6-digit PIN or by scanning a QR code. The QR scanner is open source and does not use Google services.
+
+<b>Private by design</b>
+• No accounts, no ads, no analytics.
+• Offline-only mode turns off every online lookup: search, metadata, covers and lyrics.
+
+<b>Online services</b>
+When offline-only mode is off, the app can contact third-party services to search, fetch metadata and covers, get lyrics (LRCLIB) and work with sources supported by yt-dlp. The yt-dlp engine can be updated from Settings.
+
+<b>Your responsibility</b>
+You are responsible for having the rights to the content you add, download or sync with this app.
+
+Free software, GPL-3.0-or-later. Source code: https://github.com/lavi-devs/B.S.I.D.E

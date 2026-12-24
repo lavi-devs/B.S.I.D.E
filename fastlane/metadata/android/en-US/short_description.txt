@@ -1,0 +1,1 @@
+Private, offline-first music player and library manager with direct LAN sync

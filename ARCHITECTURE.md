@@ -1,39 +1,48 @@
-# Arquitectura del Proyecto: Reproductor de Música Local & LAN Sync
+# Arquitectura de B.S.I.D.E.
 
-## 1. Stack Tecnológico
-- **Framework:** Flutter (Dart) para Windows Desktop y Android.
-- **Gestión de Estado:** `flutter_riverpod`.
-- **Base de Datos Local:** SQLite mediante `drift`.
-- **Reproducción de Audio:** `just_audio` + `just_audio_windows` / `audio_service`.
-- **Descarga y Metadatos:** `youtube_explode_dart` (streams de audio), `audiotags` (lectura/escritura ID3), `http` (scraping de playlists).
-- **Sincronización LAN:** `bonsoir` (descubrimiento mDNS) + `shelf` y `shelf_router` (servidor HTTP local P2P).
+## 1. Stack
+- **Framework:** Flutter 3.50.0 / Dart 3.14 para Windows Desktop y Android.
+- **Estado:** `flutter_riverpod` (providers en `lib/state/providers.dart`).
+- **Base de datos:** SQLite con `drift`. Archivo `mi_musica_db.sqlite`, `schemaVersion 4`. El nombre del archivo y las migraciones no se pueden romper: contienen la biblioteca de los usuarios actuales.
+- **Audio:** `just_audio` con dos reproductores (doble deck) para crossfade simétrico de 0 a 12 s. En Android: `audio_service`, `AndroidEqualizer` y `AndroidLoudnessEnhancer`. En Windows: `just_audio_windows`, sin ecualizador ni realce de volumen.
+- **Metadatos locales:** `audio_metadata_reader`.
+- **Fuentes online y descargas:** `yt-dlp`. En Windows se descarga `yt-dlp.exe` a la carpeta de datos de la aplicación. En Android se usa `youtubedl-android` (Gradle) a través de un `MethodChannel`. `youtube_explode_dart` busca candidatos por duración.
+- **Búsqueda y metadatos online:** APIs públicas de Deezer e iTunes Search, letras de LRCLIB. Todo se corta con el modo solo offline.
+- **Sincronización PC ↔ móvil:** servidor HTTP propio con `dart:io` (TCP `45890`) y descubrimiento por UDP (`45891`). Emparejamiento por PIN de 6 dígitos o QR. Mostrar el QR: `qr_flutter`. Escanearlo (solo Android): `flutter_zxing` (zxing-cpp, sin ML Kit ni Google Play Services).
+- **Ventana de escritorio:** `window_manager`.
 
-## 2. Estructura de Carpetas (`lib/`)
-- `lib/data/`: Esquema de base de datos Drift (`database.dart`), modelos y DAOs.
+## 2. Estructura de `lib/`
+- `lib/main.dart`: arranque, ventana de escritorio y tema.
+- `lib/data/`: esquema Drift (`database.dart`) y código generado (`database.g.dart`).
 - `lib/services/`:
-  - `audio_player_service.dart`: Cola de reproducción y control de audio.
-  - `playlist_importer_service.dart`: Extracción de metadatos desde URLs de Spotify/Apple Music y API de Deezer.
-  - `downloader_service.dart`: Búsqueda en YouTube Music con filtro de duración (+-2s) y descarga.
-  - `lan_sync_service.dart`: Descubrimiento mDNS y servidor HTTP para transferir archivos por Wi-Fi.
-- `lib/state/`: Providers de Riverpod que conectan los servicios con la UI.
-- `lib/ui/`: Pantallas adaptativas (Sidebar en Windows, BottomBar en Android) y barra de reproducción persistente.
+  - `audio_player_service.dart`: cola, doble deck, crossfade, efectos de Android y notificación multimedia.
+  - `downloader_service.dart`: descargas con yt-dlp (Windows por proceso, Android por canal nativo).
+  - `local_scanner_service.dart`: importación de carpetas de música.
+  - `playlist_importer_service.dart`: importación de playlists públicas.
+  - `online_search_service.dart`, `metadata_service.dart`, `lyrics_service.dart`: consultas online.
+  - `sync_service.dart`: servidor HTTP, descubrimiento UDP, emparejamiento y fusión de bibliotecas.
+  - `app_settings_service.dart`: ajustes persistidos en `app_settings.json`.
+  - `app_localizations.dart`: textos en `es-ES`, `en` y `de` (`AppStrings.t`).
+  - `equalizer_model.dart`, `sleep_timer_service.dart`.
+- `lib/state/`: providers de Riverpod que conectan servicios y UI.
+- `lib/ui/`: pantallas adaptativas (barra lateral en escritorio, navegación inferior en móvil).
 
-## 3. Esquema de Base de Datos (Tablas en Drift)
-1. **Songs**:
-   - `id` (Text, Primary Key, UUID o ISRC)
-   - `title` (Text), `artist` (Text), `album` (Text)
-   - `durationSeconds` (Int)
-   - `coverUrl` (Text, nullable), `localCoverPath` (Text, nullable)
-   - `localFilePath` (Text, nullable)
-   - `fileHash` (Text, nullable - SHA256 para verificar integridad en LAN)
-   - `status` (Text: 'CLOUD_ONLY', 'DOWNLOADING', 'LOCAL')
-   - `updatedAt` (DateTime)
-2. **Playlists**:
-   - `id` (Text, Primary Key), `name` (Text), `sourceUrl` (Text, nullable), `updatedAt` (DateTime)
-3. **PlaylistSongs**:
-   - `playlistId` (Text), `songId` (Text), `position` (Int)
+## 3. Código nativo
+- `android/app/src/main/kotlin/io/github/lavidevs/bside/`: `MainActivity` (canales `mi_musica/yt_dlp` y `mi_musica/lyrics_notification`), servicio en primer plano de descargas y notificación de letra.
+- `windows/runner/`: runner de Windows. `Runner.rc` define `CompanyName` y `ProductName`, que determinan la carpeta de datos (`%APPDATA%\<CompanyName>\<ProductName>`). Cambiarlos hace que la aplicación no encuentre la biblioteca existente.
+- `installer/mi_musica.iss`: instalador de Inno Setup, con tarea opcional de reglas del Firewall (solo red privada).
 
-## 4. Reglas de Código para el Asistente IA
-- Todo acceso a disco o descarga debe ser asíncrono y manejar errores sin bloquear el hilo principal.
-- Nunca mezclar lógica de negocio ni consultas SQL dentro de widgets en `lib/ui/`.
-- Respetar estrictamente los nombres de archivos y columnas definidos en este documento.
+## 4. Identificadores que no deben cambiar sin una migración
+- `mi_musica_db.sqlite` y `schemaVersion`.
+- `AppId` de Inno Setup.
+- Nombre del paquete Dart (`mi_musica_app`) y del ejecutable de Windows (`mi_musica_app.exe`).
+- Payload del QR (`mi_musica_sync`) y nombres de los `MethodChannel`.
+- Carpeta de descargas por defecto `MiMusicaDownloads`.
+- `applicationId` de Android (`io.github.lavidevs.bside`) una vez publicada la app.
+
+## 5. Reglas de código
+- Todo texto visible nuevo se añade a la vez en `es-ES`, `en` y `de`. `test/translations_test.dart` comprueba que los tres tienen las mismas claves.
+- No se muestran controles que no hagan nada en una plataforma: se implementa o se muestra un aviso traducido.
+- Acceso a disco, red y descargas, siempre asíncrono y con manejo de errores.
+- Sin lógica de negocio ni consultas SQL dentro de widgets de `lib/ui/`.
+- Tras cambiar código Dart: `flutter analyze` y `flutter test`.

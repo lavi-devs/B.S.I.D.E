@@ -1,4 +1,4 @@
-package com.example.mi_musica_app
+package io.github.lavidevs.bside
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,14 +11,14 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 
 object LyricsNotificationManager {
-    private const val CHANNEL_ID = "com.mimusica.app.channel.lyrics"
+    private const val CHANNEL_ID = "io.github.lavidevs.bside.channel.lyrics"
     private const val CHANNEL_NAME = "Letra sincronizada"
     private const val NOTIFICATION_ID = 9002
 
-    const val ACTION_PREV = "com.example.mi_musica_app.LYRICS_PREV"
-    const val ACTION_PLAY_PAUSE = "com.example.mi_musica_app.LYRICS_PLAY_PAUSE"
-    const val ACTION_NEXT = "com.example.mi_musica_app.LYRICS_NEXT"
-    const val ACTION_CLOSE = "com.example.mi_musica_app.LYRICS_CLOSE"
+    const val ACTION_PREV = "io.github.lavidevs.bside.LYRICS_PREV"
+    const val ACTION_PLAY_PAUSE = "io.github.lavidevs.bside.LYRICS_PLAY_PAUSE"
+    const val ACTION_NEXT = "io.github.lavidevs.bside.LYRICS_NEXT"
+    const val ACTION_CLOSE = "io.github.lavidevs.bside.LYRICS_CLOSE"
 
     @Volatile
     var onActionFromNotification: ((String) -> Unit)? = null

@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.mi_musica_app"
+    namespace = "io.github.lavidevs.bside"
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.mi_musica_app"
+        applicationId = "io.github.lavidevs.bside"
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -35,6 +35,12 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols.add("**/*.zip.so")
         }
+    }
+
+    // F-Droid: no incrustar el bloque de dependencias cifrado con clave de Google
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 }
 

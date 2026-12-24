@@ -1,6 +1,12 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'app_settings_service.dart';
 
 class AppStrings {
+  /// Tabla de traducciones, expuesta solo para comprobar en tests que los tres
+  /// idiomas tienen exactamente las mismas claves.
+  @visibleForTesting
+  static Map<AppLanguage, Map<String, String>> get translationsForTest => _translations;
+
   static String t(AppLanguage lang, String key) {
     final map = _translations[lang] ?? _translations[AppLanguage.esEs]!;
     return map[key] ?? _translations[AppLanguage.esEs]![key] ?? key;
@@ -376,7 +382,8 @@ class AppStrings {
       'pause_disconnect': 'Pausar al desconectar auriculares / Bluetooth',
       'pause_disconnect_sub': 'Detiene el audio automáticamente al desconectar la salida',
       'normalize_vol': 'Normalizar volumen',
-      'normalize_vol_sub': 'Iguala el nivel de volumen entre pistas descargadas',
+      'normalize_vol_sub': 'Realza el volumen percibido con un limitador. No iguala el nivel entre pistas.',
+      'normalize_unavailable_windows': 'No disponible en Windows: el motor de audio actual no permite realzar el volumen.',
       'skip_silence': 'Saltar silencios',
       'skip_silence_sub': 'Acorta silencios prolongados al inicio o final de las pistas',
       'eq_title': 'Ecualizador',
@@ -533,6 +540,13 @@ class AppStrings {
       'sync_notify_auto_sub':
           'Muestra un aviso breve con el resumen de cambios recibidos o enviados',
       'sync_point_qr_hint': 'Apunta al código QR del otro dispositivo',
+      'sync_windows_private_network_hint':
+          'Si Android no encuentra este PC, comprueba que tu red Wi-Fi o Ethernet esté configurada como «Privada» en Windows.',
+      'ytdlp_auto_update': 'Actualizar yt-dlp automáticamente',
+      'ytdlp_auto_update_sub':
+          'Comprueba si hay una versión nueva del motor de descargas antes de descargar (usa internet). Desactívalo si prefieres actualizarlo a mano.',
+      'ytdlp_download_failed_hint':
+          'La descarga falló. Prueba a actualizar yt-dlp desde Ajustes.',
     },
     AppLanguage.en: {
       // Navigation & title bar
@@ -776,7 +790,8 @@ class AppStrings {
       'pause_disconnect': 'Pause on headphone / Bluetooth disconnect',
       'pause_disconnect_sub': 'Automatically pauses audio when output disconnects',
       'normalize_vol': 'Normalize volume',
-      'normalize_vol_sub': 'Balances volume level across downloaded tracks',
+      'normalize_vol_sub': 'Boosts perceived loudness with a limiter. It does not balance levels between tracks.',
+      'normalize_unavailable_windows': 'Not available on Windows: the current audio engine cannot boost loudness.',
       'skip_silence': 'Skip silences',
       'skip_silence_sub': 'Shortens long silent gaps at track start or end',
       'eq_title': 'Equalizer',
@@ -933,6 +948,13 @@ class AppStrings {
       'sync_notify_auto_sub':
           'Shows a brief summary of received or sent changes',
       'sync_point_qr_hint': 'Point at the QR code on the other device',
+      'sync_windows_private_network_hint':
+          'If Android cannot find this PC, make sure your Wi-Fi or Ethernet network is set to "Private" in Windows.',
+      'ytdlp_auto_update': 'Update yt-dlp automatically',
+      'ytdlp_auto_update_sub':
+          'Checks for a newer download engine before downloading (uses the internet). Turn it off if you prefer to update it manually.',
+      'ytdlp_download_failed_hint':
+          'The download failed. Try updating yt-dlp from Settings.',
     },
     AppLanguage.de: {
       // Navigation & Titelleiste
@@ -1178,7 +1200,8 @@ class AppStrings {
       'pause_disconnect': 'Bei Kopfhörer-/Bluetooth-Trennung pausieren',
       'pause_disconnect_sub': 'Pausiert automatisch, wenn die Audioausgabe getrennt wird',
       'normalize_vol': 'Lautstärke normalisieren',
-      'normalize_vol_sub': 'Gleicht Lautstärkeunterschiede zwischen Titeln aus',
+      'normalize_vol_sub': 'Hebt die wahrgenommene Lautstärke mit einem Limiter an. Gleicht keine Pegelunterschiede zwischen Titeln aus.',
+      'normalize_unavailable_windows': 'Unter Windows nicht verfügbar: Die aktuelle Audio-Engine kann die Lautstärke nicht anheben.',
       'skip_silence': 'Stille überspringen',
       'skip_silence_sub': 'Verkürzt längere Pausen am Anfang oder Ende von Titeln',
       'eq_title': 'Equalizer',
@@ -1335,6 +1358,13 @@ class AppStrings {
       'sync_notify_auto_sub':
           'Zeigt eine kurze Zusammenfassung empfangener oder gesendeter Änderungen',
       'sync_point_qr_hint': 'Richte die Kamera auf den QR-Code des anderen Geräts',
+      'sync_windows_private_network_hint':
+          'Wenn Android diesen PC nicht findet, stelle sicher, dass dein WLAN oder Ethernet in Windows als „Privat“ eingestuft ist.',
+      'ytdlp_auto_update': 'yt-dlp automatisch aktualisieren',
+      'ytdlp_auto_update_sub':
+          'Prüft vor dem Herunterladen, ob eine neuere Version der Download-Engine verfügbar ist (nutzt das Internet). Deaktiviere es, wenn du lieber manuell aktualisierst.',
+      'ytdlp_download_failed_hint':
+          'Der Download ist fehlgeschlagen. Versuche, yt-dlp in den Einstellungen zu aktualisieren.',
     },
   };
 }

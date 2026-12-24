@@ -1,4 +1,4 @@
-package com.example.mi_musica_app
+package io.github.lavidevs.bside
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -169,7 +169,7 @@ class DownloadForegroundService : Service() {
     private fun acquireWakeLock() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MiMusica::DownloadWakeLock")
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BSIDE::DownloadWakeLock")
                 .apply {
                     setReferenceCounted(false)
                     acquire(60 * 60 * 1000L) // Máximo 1 hora por seguridad
