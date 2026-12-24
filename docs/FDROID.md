@@ -54,7 +54,7 @@ build/app/intermediates/merged_manifest/release/**/AndroidManifest.xml
 1. **`youtubedl-android` 0.17.2** (`io.github.junkfood02.youtubedl-android:library`, GPL-3.0). Es una dependencia de Maven Central que incluye binarios nativos (Python, ffmpeg y yt-dlp). F-Droid analiza las dependencias binarias. Seal, que usa la misma biblioteca, está en F-Droid con la Anti-Feature `NonFreeNet`, pero hay que comprobar si su receta necesita pasos adicionales para estas librerías.
 2. **Anti-Features probables:** `NonFreeNet`. La aplicación puede consultar servicios de terceros que no son libres (Deezer, iTunes Search, LRCLIB, la página de inserción de Spotify, sitios compatibles con yt-dlp y GitHub para el motor yt-dlp). Es decisión del equipo de F-Droid cuáles aplica.
 3. **Firma de la release:** `release` usa hoy `signingConfig = debug`. La firma queda fuera de esta tarea. F-Droid firma con su propia clave, o con la tuya si se usa *reproducible builds*.
-4. **Versiones de herramientas:** el proyecto usa AGP 9.3.1, Gradle 9.5.0 y `compileSdk 37`. Comprobar que el servidor de compilación de F-Droid los soporta.
+4. **Versiones de herramientas:** el proyecto usa AGP 9.3.3, Gradle 9.5.0 y `compileSdk 37`. Comprobar que el servidor de compilación de F-Droid los soporta.
 5. **`org.gradle.jvmargs=-Xmx8G`** en `android/gradle.properties` es el valor de la plantilla de Flutter. Puede ser demasiado para el servidor de F-Droid, y la receta lo puede ajustar.
 6. **Tráfico en claro:** `usesCleartextTraffic="true"` es necesario porque la sincronización LAN usa HTTP con IPs dinámicas. No se envía a internet.
 
