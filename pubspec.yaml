@@ -38,6 +38,18 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   drift_dev: ^2.35.3
   build_runner: ^2.17.1
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true                                  # Reemplaza ic_launcher por defecto (NO pongas un nombre entre comillas)
+  ios: false
+  image_path: "assets/icon/icon_white.png"       # Icono legado (mipmap-*/ic_launcher.png)
+  adaptive_icon_background: "#FFFFFF"            # Fondo blanco puro
+  adaptive_icon_foreground: "assets/icon/icon_white.png" # O tu PNG transparente del logo
+  adaptive_icon_foreground_inset: 16             # Vuelve al 16 % por defecto (quitar esta línea hace lo mismo)
+  min_sdk_android: 24
+  windows:
+    generate: false                              # No pisa tu app_icon.ico circular de Windows                            # Evita pisar tu app_icon.ico multi-tamaño
 
 flutter:
   uses-material-design: true

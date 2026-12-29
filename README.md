@@ -8,6 +8,23 @@ B.S.I.D.E. is a private music player and library manager for **Windows** and **A
 
 > **Your responsibility.** You are responsible for having the rights to any content you add, download or sync with this app. B.S.I.D.E. is a player and library manager, and it does not grant any right over third-party content.
 
+## Screenshots
+
+### Android
+
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/01_player.png" width="200" alt="Player" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02_library.png" width="200" alt="Library" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/03_menu.png" width="200" alt="Menu" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/04_config.png" width="200" alt="Settings" />
+</p>
+
+### Desktop (Windows)
+
+<p align="center">
+  <img src="docs/screenshots/desktop_windows.png" width="760" alt="B.S.I.D.E. on Windows" />
+</p>
+
 ## Features
 
 | Feature | Windows | Android |
